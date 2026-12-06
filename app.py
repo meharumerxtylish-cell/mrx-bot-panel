@@ -77,7 +77,7 @@ os.makedirs(SITES_DIR, exist_ok=True)
 # App setup
 # --------------------------------------------------------------------------
 app = Flask(__name__)
-app.config["MAX_CONTENT_LENGTH"] = 25 * 1024 * 1024  # 25 MB upload limit (.py or .zip projects)
+app.config["MAX_CONTENT_LENGTH"] = 50 * 1024 * 1024  # hard ceiling; the per-user limit (25 MB, doubled to 50 MB for VIP 3) is enforced in the upload routes
 
 
 def _load_or_make_secret():
@@ -110,6 +110,13 @@ if not PANEL_PASSWORD:
 FREE_BOT_LIMIT = 1
 PREMIUM_BOT_LIMIT = 999  # shown to users as "Unlimited"
 
+# VIP 3 gift feature: when True, gifting 7 days of Premium deducts 7 days
+# from the GIVER's own remaining plan time (and the gift is refused when the
+# giver has less than 7 days left). Owner decision: gifts are FREE, so this
+# is False — flip this one constant to change the cost model.
+GIFT_DEDUCTS_FROM_GIVER = False
+GIFT_DAYS = 7
+
 
 # --------------------------------------------------------------------------
 # Owner settings (data/settings.json) — editable in the admin panel
@@ -117,7 +124,6 @@ PREMIUM_BOT_LIMIT = 999  # shown to users as "Unlimited"
 SETTINGS_FILE = os.path.join(DATA_DIR, "settings.json")
 DEFAULT_SETTINGS = {
     "whatsapp": "923044507018",
-    "price_2": 50,
     "price_7": 150,
     "price_30": 400,
     "free_limit": 1,
@@ -267,12 +273,80 @@ def find_user_by_username(username):
     return None
 
 
+def user_is_lifetime(user):
+    return bool(user) and bool(user.get("lifetime"))
+
+
 def user_is_premium(user):
-    return bool(user) and int(user.get("premium_until") or 0) > int(time.time())
+    if not user:
+        return False
+    if user.get("lifetime"):
+        return True
+    return int(user.get("premium_until") or 0) > int(time.time())
+
+
+# Plan tiers: free < premium (PRO) < vip1 < vip2 < vip3. Every paid tier is
+# "premium" for feature gates; the tier is stored on the user record and is
+# only effective while premium time (or Lifetime) is active.
+TIER_ORDER = {"free": 0, "premium": 1, "vip1": 2, "vip2": 3, "vip3": 4}
+TIER_LABELS = {"free": "Free", "premium": "Premium", "vip1": "VIP 1",
+               "vip2": "VIP 2", "vip3": "VIP 3"}
+TIER_BADGE_LABELS = {"free": "FREE", "premium": "PRO", "vip1": "VIP 1",
+                     "vip2": "VIP 2", "vip3": "VIP 3"}
+
+
+def user_tier(user):
+    """Effective tier right now ('free' when no active paid plan)."""
+    if not user_is_premium(user):
+        return "free"
+    t = str(user.get("tier") or "premium").strip().lower()
+    if t not in TIER_ORDER or t == "free":
+        return "premium"
+    return t
+
+
+def tier_rank(user):
+    return TIER_ORDER[user_tier(user)]
+
+
+def tier_at_least(user, tier):
+    return tier_rank(user) >= TIER_ORDER[tier]
 
 
 def user_plan_name(user):
-    return "Premium" if user_is_premium(user) else "Free"
+    t = user_tier(user)
+    if t == "premium" and user_is_lifetime(user):
+        return "Lifetime"
+    return TIER_LABELS[t]
+
+
+def tier_badge_html(tier):
+    """Small plan badge used in chat, dashboard and admin lists."""
+    tier = tier if tier in TIER_ORDER else "free"
+    return ('<span class="tbadge tb-%s">%s</span>'
+            % (tier, TIER_BADGE_LABELS[tier]))
+
+
+def plan_badge_class(user):
+    """CSS class for the big plan badge, by effective tier."""
+    t = user_tier(user)
+    if t == "free":
+        return "plan-free"
+    if t == "premium":
+        return "plan-premium"
+    return "plan-" + t
+
+
+def _upload_limit_bytes(user):
+    """Per-request upload cap: 25 MB, doubled to 50 MB for VIP 3."""
+    if user is not None and user_tier(user) == "vip3":
+        return 50 * 1024 * 1024
+    return 25 * 1024 * 1024
+
+
+def _request_upload_too_big(user):
+    cl = request.content_length
+    return bool(cl) and cl > _upload_limit_bytes(user)
 
 
 def user_bot_limit(user):
@@ -315,8 +389,16 @@ def make_key_code():
     return "MRX-%s-%s-%s" % (part(), part(), part())
 
 
-def generate_keys(duration_days, quantity):
-    """Create fresh unused Premium keys; returns the list of key records."""
+def generate_keys(duration_days, quantity, plan="premium", lifetime=False):
+    """Create fresh unused keys; returns the list of key records.
+
+    plan is a tier id ('premium', 'vip1', 'vip2', 'vip3'). A lifetime key
+    (Premium only) never expires: duration_days is stored as 0 and the
+    'lifetime' flag carries the meaning."""
+    if plan not in ("premium", "vip1", "vip2", "vip3"):
+        plan = "premium"
+    if lifetime:
+        plan = "premium"
     with _store_lock:
         data = load_keys()
         existing = {k["code"] for k in data["keys"]}
@@ -328,8 +410,9 @@ def generate_keys(duration_days, quantity):
             existing.add(code)
             rec = {
                 "code": code,
-                "plan": "premium",
-                "duration_days": int(duration_days),
+                "plan": plan,
+                "duration_days": 0 if lifetime else int(duration_days),
+                "lifetime": bool(lifetime),
                 "status": "unused",
                 "created": int(time.time()),
                 "used_by": None,
@@ -413,12 +496,15 @@ def _refresh_site_stats(sitename):
         save_sites(data)
 
 
-def _extract_site_zip(zip_path, dest_root):
+def _extract_site_zip(zip_path, dest_root, cap=None):
     """Safely extract a website ZIP into dest_root.
 
     Same rules as bot project ZIPs (junk entries skipped, path traversal
-    rejected) with a 50 MB unpacked cap. Raises ValueError on problems.
+    rejected) with an unpacked cap (50 MB; doubled for VIP 3 site owners).
+    Raises ValueError on problems.
     """
+    if cap is None:
+        cap = _MAX_SITE_UNPACKED
     try:
         zf = zipfile.ZipFile(zip_path)
     except (zipfile.BadZipFile, OSError):
@@ -430,8 +516,9 @@ def _extract_site_zip(zip_path, dest_root):
             if info.is_dir() or _zip_entry_is_junk(info.filename):
                 continue
             total += info.file_size
-            if total > _MAX_SITE_UNPACKED:
-                raise ValueError("That ZIP unpacks to more than 50 MB — too big.")
+            if total > cap:
+                raise ValueError("That ZIP unpacks to more than %d MB — "
+                                 "too big." % (cap // 1048576))
             target = os.path.realpath(os.path.join(dest_root, info.filename))
             if target != dest_real and not target.startswith(dest_real + os.sep):
                 raise ValueError("Unsafe path inside ZIP: %s" % info.filename)
@@ -461,7 +548,10 @@ def _store_site_upload(username, sitename, upload):
         try:
             shutil.rmtree(dest, ignore_errors=True)
             os.makedirs(dest, exist_ok=True)
-            _extract_site_zip(tmp_zip, dest)
+            owner = find_user_by_username(username)
+            cap = _MAX_SITE_UNPACKED * (
+                2 if owner is not None and user_tier(owner) == "vip3" else 1)
+            _extract_site_zip(tmp_zip, dest, cap=cap)
         except ValueError as e:
             return str(e)
         finally:
@@ -558,6 +648,10 @@ def extract_project_zip(bot_id, zip_path):
     """
     dest_root = os.path.join(bot_dir(bot_id), "project")
     os.makedirs(dest_root, exist_ok=True)
+    bot = get_bot(bot_id)
+    owner = get_user(bot.get("owner")) if bot else None
+    cap = _MAX_ZIP_UNPACKED * (
+        2 if owner is not None and user_tier(owner) == "vip3" else 1)
     try:
         zf = zipfile.ZipFile(zip_path)
     except (zipfile.BadZipFile, OSError):
@@ -569,8 +663,9 @@ def extract_project_zip(bot_id, zip_path):
             if info.is_dir() or _zip_entry_is_junk(info.filename):
                 continue
             total += info.file_size
-            if total > _MAX_ZIP_UNPACKED:
-                raise ValueError("That ZIP unpacks to more than 200 MB — too big.")
+            if total > cap:
+                raise ValueError("That ZIP unpacks to more than %d MB — "
+                                 "too big." % (cap // 1048576))
             target = os.path.realpath(os.path.join(dest_root, info.filename))
             if target != dest_real and not target.startswith(dest_real + os.sep):
                 raise ValueError("Unsafe path inside ZIP: %s" % info.filename)
@@ -894,6 +989,12 @@ def _monitor_loop():
                     update_bot(bot_id, crash_count=crashes,
                                last_crash=int(now))
                     bot["crash_count"] = crashes
+                    _owner = get_user(bot.get("owner"))
+                    if _owner is not None and tier_at_least(_owner, "vip2"):
+                        log_activity(
+                            _owner["id"],
+                            "⚠️ Bot '%s' crashed (exit %s) — open its logs "
+                            "to see the error." % (bot["name"], rc))
                     used = int(entry.get("watchdog_restarts") or 0)
                     if bot.get("auto_restart") \
                             or used < WATCHDOG_MAX_RESTARTS:
@@ -1059,15 +1160,20 @@ ACTIVITY_FILE = os.path.join(DATA_DIR, "activity.json")
 
 
 def log_activity(user_id, text):
-    """Append one event to a user's activity history (last 30 kept)."""
+    """Append one event to a user's activity history (last 30 kept;
+    VIP 3 users keep the last 100)."""
     if not user_id:
         return
     try:
+        keep = 30
+        owner = get_user(user_id)
+        if owner is not None and user_tier(owner) == "vip3":
+            keep = 100
         with _store_lock:
             data = _load_json(ACTIVITY_FILE, {})
             items = data.get(user_id) or []
             items.append({"ts": int(time.time()), "text": text})
-            data[user_id] = items[-30:]
+            data[user_id] = items[-keep:]
             _save_json(ACTIVITY_FILE, data)
     except Exception:
         pass
@@ -1101,7 +1207,7 @@ def premium_required(view):
 # --------------------------------------------------------------------------
 # HTML (v6 theme: deep slate, violet-indigo accent)
 # --------------------------------------------------------------------------
-CSS = """<!-- MRX_PANEL_V6 MRX_PANEL_V61 -->
+CSS = """<!-- MRX_PANEL_V6 MRX_PANEL_V61 MRX_PANEL_V62 -->
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -1113,25 +1219,27 @@ CSS = """<!-- MRX_PANEL_V6 MRX_PANEL_V61 -->
     --gold-soft:rgba(242,179,61,.10); --gold-line:rgba(242,179,61,.45);
   }
   * { box-sizing: border-box; }
-  html { font-size:16px; }
+  html { font-size:16px; overflow-x:hidden; max-width:100%; }
   body { margin:0; font-family:'Inter','Segoe UI', Arial, sans-serif; color:var(--ink);
          background-color:var(--bg);
          background-image:
            radial-gradient(900px 480px at 50% -140px, rgba(242,179,61,.07), transparent),
            radial-gradient(760px 420px at 92% 110%, rgba(37,64,120,.20), transparent);
          background-attachment:fixed;
-         min-height:100vh; display:flex; flex-direction:column; }
+         overflow-x:hidden; max-width:100%; }
+  body:has(.wa-float) { padding-bottom:84px; }
   ::selection { background:rgba(242,179,61,.85); color:var(--gold-ink); }
-  main { flex:1; width:100%; padding-bottom:8px; }
+  main { width:100%; padding-bottom:8px; }
   img { max-width:100%; }
   a { color:#EFC65C; }
   header { background:rgba(9,14,25,.95); backdrop-filter:blur(10px);
            border-bottom:1px solid var(--border); padding:12px 22px;
            display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px 14px;
            position:sticky; top:0; z-index:50; }
-  header .logo { color:var(--head); font-size:20px; font-weight:800; letter-spacing:1.5px; white-space:nowrap; }
+  header .logo { color:var(--head); font-size:20px; font-weight:800; letter-spacing:1.5px; white-space:nowrap;
+                 min-width:0; overflow-wrap:anywhere; }
   header .logo a { color:var(--head); background:none; padding:0; box-shadow:none; font-size:20px; min-height:0; }
-  header nav { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  header nav { display:flex; gap:8px; flex-wrap:wrap; align-items:center; min-width:0; max-width:100%; }
   header a { color:#fff; background:linear-gradient(135deg,#F6C453,#E8930C);
              text-decoration:none; font-size:13.5px; font-weight:700; letter-spacing:.3px;
              padding:9px 15px; border-radius:9px; min-height:44px;
@@ -1139,7 +1247,7 @@ CSS = """<!-- MRX_PANEL_V6 MRX_PANEL_V61 -->
   header a.ghost { background:rgba(242,179,61,.06); color:#D8E2F2; border:1px solid #2A3C5F;
                    box-shadow:none; font-weight:600; }
   header a.ghost:hover { border-color:var(--gold); color:#fff; }
-  footer { border-top:1px solid #1B2947; padding:24px 20px 100px; text-align:center; color:#7E92B4;
+  footer { border-top:1px solid #1B2947; padding:20px 20px 24px; text-align:center; color:#7E92B4;
            font-size:13.5px; margin-top:20px; }
   footer b { color:var(--gold); letter-spacing:1px; }
   .wrap { max-width:1120px; margin:28px auto; padding:0 20px; width:100%; }
@@ -1192,11 +1300,12 @@ CSS = """<!-- MRX_PANEL_V6 MRX_PANEL_V61 -->
   input[type=checkbox] { width:19px; height:19px; vertical-align:-3px; accent-color:var(--gold2); }
   label { font-size:15px; color:#A9BAD4; font-weight:600; }
   .err { background:rgba(127,29,29,.45); border:1px solid rgba(248,113,113,.45); color:#FECACA;
-         padding:13px 15px; border-radius:10px; margin-bottom:16px; font-size:15px; }
+         padding:13px 15px; border-radius:10px; margin-bottom:16px; font-size:15px; overflow-wrap:anywhere; }
   .okmsg { background:rgba(6,60,44,.45); border:1px solid rgba(52,211,153,.4); color:#BBF7D0;
-           padding:13px 15px; border-radius:10px; margin-bottom:16px; font-size:15px; }
+           padding:13px 15px; border-radius:10px; margin-bottom:16px; font-size:15px; overflow-wrap:anywhere; }
   .announce { background:var(--gold-soft); border:1px solid var(--gold-line); color:#F7E3B0;
-              padding:14px 18px; border-radius:12px; margin-bottom:22px; font-size:16px; font-weight:600; }
+              padding:14px 18px; border-radius:12px; margin-bottom:22px; font-size:16px; font-weight:600;
+              overflow-wrap:anywhere; }
   pre.log { background:#060B14; color:#7EE2A8; border:1px solid var(--border); padding:16px;
             border-radius:10px; font-size:13px; white-space:pre-wrap; word-wrap:break-word;
             max-height:70vh; overflow:auto; font-family:Consolas,Menlo,monospace; }
@@ -1265,7 +1374,8 @@ CSS = """<!-- MRX_PANEL_V6 MRX_PANEL_V61 -->
   .keybox { background:#060B14; border:1px solid var(--gold-line); border-radius:10px; padding:16px 18px;
             font-family:Consolas, monospace; font-size:16px; line-height:1.9; color:#7EE2A8;
             white-space:pre-wrap; word-wrap:break-word; }
-  code.key { font-family:Consolas, monospace; background:#060B14; padding:2px 8px; border-radius:6px; color:#7EE2A8; }
+  code.key { font-family:Consolas, monospace; background:#060B14; padding:2px 8px; border-radius:6px; color:#7EE2A8;
+             overflow-wrap:anywhere; word-break:break-all; }
   /* Dashboard premium plan boxes */
   .planbox { flex:1; min-width:170px; background:rgba(9,14,25,.55); border:1.5px solid var(--gold-line);
              border-radius:12px; padding:18px; text-align:center; }
@@ -1311,9 +1421,36 @@ CSS = """<!-- MRX_PANEL_V6 MRX_PANEL_V61 -->
   /* v6.1 additions */
   .prem-badge { background:linear-gradient(135deg,#F6C453,#E8930C); color:var(--gold-ink); padding:3px 10px;
                 border-radius:20px; font-size:11px; font-weight:800; letter-spacing:.5px; }
+  /* Plan tier badges (chat, dashboard, admin) */
+  .tbadge { display:inline-block; vertical-align:1px; padding:2px 7px; border-radius:11px;
+            font-size:10.5px; font-weight:800; letter-spacing:.6px; line-height:1.5; white-space:nowrap; }
+  .tb-free { background:rgba(120,135,160,.16); color:#8494AC; font-size:9px; padding:1px 5px;
+             border:1px solid rgba(132,148,172,.25); }
+  .tb-pro { background:linear-gradient(135deg,#F6C453,#E8930C); color:var(--gold-ink); }
+  .tb-vip1 { background:linear-gradient(135deg,#FFD97A,#F2B33D); color:#3A2703;
+             border:1px solid rgba(255,217,122,.65); }
+  .tb-vip2 { background:linear-gradient(135deg,#FFE9A8,#F6B93B); color:#3A2703;
+             border:1px solid #FFE9A8; box-shadow:0 0 8px rgba(242,179,61,.45); }
+  .tb-vip3 { background:linear-gradient(110deg,#FFF3C4,#FFC93C 45%,#FFF3C4 70%,#FFB300);
+             background-size:220% 100%; color:#33230A; border:1px solid #FFF3C4;
+             box-shadow:0 0 14px rgba(255,190,40,.75);
+             animation:tbshine 2.6s linear infinite; }
+  @keyframes tbshine { to { background-position:220% 0; } }
+  .plan-vip1 { background:linear-gradient(135deg,#FFD97A,#F2B33D); color:#3A2703; }
+  .plan-vip2 { background:linear-gradient(135deg,#FFE9A8,#F6B93B); color:#3A2703;
+               box-shadow:0 0 10px rgba(242,179,61,.5); }
+  .plan-vip3 { background:linear-gradient(110deg,#FFF3C4,#FFC93C 45%,#FFF3C4 70%,#FFB300);
+               background-size:220% 100%; color:#33230A;
+               box-shadow:0 0 16px rgba(255,190,40,.8);
+               animation:tbshine 2.6s linear infinite; }
+  /* Community chat name styling */
+  .nm-vip2 { color:#F6C453; font-weight:700; }
+  .nm-vip3 { font-weight:800; background:linear-gradient(110deg,#FFF3C4,#FFC93C 40%,#FFF8DC 60%,#FFB300);
+             background-size:220% 100%; -webkit-background-clip:text; background-clip:text;
+             color:transparent; animation:tbshine 2.6s linear infinite; }
   .locked-card { text-align:center; padding:42px 24px; }
   .locked-card .lock { font-size:44px; margin-bottom:10px; }
-  .wa-float { position:fixed; right:18px; bottom:18px; z-index:99; width:54px; height:54px;
+  .wa-float { position:fixed; right:14px; bottom:14px; z-index:99; width:48px; height:48px;
               border-radius:50%; background:#22C55E; color:#fff; font-size:26px;
               display:flex; align-items:center; justify-content:center; text-decoration:none;
               box-shadow:0 8px 24px rgba(0,0,0,.5); }
@@ -1364,7 +1501,8 @@ CSS = """<!-- MRX_PANEL_V6 MRX_PANEL_V61 -->
   @media (max-width:1023px) { .only-mobile { display:inline-flex !important; } }
   @media (max-width:900px) {
     header { flex-direction:column; align-items:stretch; padding:12px 14px; gap:10px; }
-    header .logo { text-align:left; }
+    header .logo { text-align:left; white-space:normal; }
+    header, header nav, header .logo { min-width:0; max-width:100%; }
     header nav { flex-wrap:nowrap; overflow-x:auto; -webkit-overflow-scrolling:touch;
                  scrollbar-width:none; padding-bottom:2px; }
     header nav::-webkit-scrollbar { display:none; }
@@ -1394,7 +1532,7 @@ CSS = """<!-- MRX_PANEL_V6 MRX_PANEL_V61 -->
     th, td { white-space:nowrap; padding:10px 8px; }
     .tablewrap th, .tablewrap td { white-space:nowrap; }
     pre.log { font-size:12.5px; padding:13px; }
-    .wa-float { width:52px; height:52px; right:16px; bottom:16px; }
+    .wa-float { width:48px; height:48px; right:14px; bottom:14px; }
     .quickgrid { grid-template-columns:repeat(2,1fr); }
     .meta { grid-template-columns:repeat(2,1fr); }
     h2 { font-size:19px; }
@@ -1515,44 +1653,45 @@ LANDING_HTML = """<!doctype html><html><head><meta charset="utf-8">
     </div>
     <div class="price-card premium">
       <div class="planname">Premium</div>
-      <div class="price">Rs. {{ settings.price_2 }}</div>
-      <div class="muted">for 2 days · with a license key</div>
-      <ul>
-        <li><b>Unlimited</b> bots for 2 days</li>
-        <li><b>Unlimited</b> websites</li>
-        <li>Start / stop / restart</li>
-        <li>Live logs</li>
-        <li>Auto-restart option</li>
-      </ul>
-      <a class="btn" target="_blank" rel="noopener" href="https://wa.me/{{ settings.whatsapp }}?text={{ ('Assalam-o-Alaikum! I want to buy a Premium key (2 Days - Rs. ' ~ settings.price_2 ~ ') for MR X Bot Hosting.')|urlencode }}">Get a Key</a>
-    </div>
-    <div class="price-card premium">
-      <div class="planname">Premium</div>
       <div class="price">Rs. {{ settings.price_7 }}</div>
-      <div class="muted">for 7 days · with a license key</div>
+      <div class="muted">for 15 days · with a license key</div>
       <ul>
-        <li><b>Unlimited</b> bots for 7 days</li>
+        <li><b>Unlimited</b> bots for 15 days</li>
         <li><b>Unlimited</b> websites</li>
         <li>Start / stop / restart</li>
         <li>Live logs</li>
         <li>Auto-restart option</li>
       </ul>
-      <a class="btn" target="_blank" rel="noopener" href="https://wa.me/{{ settings.whatsapp }}?text={{ ('Assalam-o-Alaikum! I want to buy a Premium key (7 Days - Rs. ' ~ settings.price_7 ~ ') for MR X Bot Hosting.')|urlencode }}">Get a Key</a>
+      <a class="btn" target="_blank" rel="noopener" href="https://wa.me/{{ settings.whatsapp }}?text={{ ('Assalam-o-Alaikum! I want to buy a Premium key (15 Days - Rs. ' ~ settings.price_7 ~ ') for MR X Bot Hosting.')|urlencode }}">Get a Key</a>
     </div>
     <div class="price-card premium">
       <div class="ribbon">MOST POPULAR</div>
       <div class="planname">Premium</div>
       <div class="price">Rs. {{ settings.price_30 }}</div>
-      <div class="muted">for 30 days · with a license key</div>
+      <div class="muted">for 60 days · with a license key</div>
       <ul>
-        <li><b>Unlimited</b> bots for 30 days</li>
+        <li><b>Unlimited</b> bots for 60 days</li>
         <li><b>Unlimited</b> websites</li>
         <li>Start / stop / restart</li>
         <li>Live logs</li>
         <li>Auto-restart option</li>
         <li>Best value for serious sellers</li>
       </ul>
-      <a class="btn" target="_blank" rel="noopener" href="https://wa.me/{{ settings.whatsapp }}?text={{ ('Assalam-o-Alaikum! I want to buy a Premium key (30 Days - Rs. ' ~ settings.price_30 ~ ') for MR X Bot Hosting.')|urlencode }}">Get a Key</a>
+      <a class="btn" target="_blank" rel="noopener" href="https://wa.me/{{ settings.whatsapp }}?text={{ ('Assalam-o-Alaikum! I want to buy a Premium key (60 Days - Rs. ' ~ settings.price_30 ~ ') for MR X Bot Hosting.')|urlencode }}">Get a Key</a>
+    </div>
+    <div class="price-card premium">
+      <div class="planname">♾️ Lifetime</div>
+      <div class="price" style="font-size:26px;padding:9px 0 5px">Price on WhatsApp</div>
+      <div class="muted">one payment · no expiry ever</div>
+      <ul>
+        <li><b>Unlimited</b> bots — forever</li>
+        <li><b>Unlimited</b> websites</li>
+        <li>Never renew, never expire</li>
+        <li>Start / stop / restart</li>
+        <li>Live logs</li>
+        <li>Auto-restart option</li>
+      </ul>
+      <a class="btn" target="_blank" rel="noopener" href="https://wa.me/{{ settings.whatsapp }}?text={{ ('Assalam-o-Alaikum! I want the Lifetime plan for MR X Bot Hosting. Please tell me its price.')|urlencode }}">💬 Price on WhatsApp</a>
     </div>
   </div>
   <p class="muted" style="text-align:center;margin-top:22px">
@@ -1568,7 +1707,7 @@ LANDING_HTML = """<!doctype html><html><head><meta charset="utf-8">
     <details><summary>What files can I upload?</summary>
       <p>A single Python .py file, or a complete project as a .zip. ZIPs are extracted automatically, the entry file (main.py, bot.py, app.py or run.py) is detected for you, and requirements.txt is installed automatically.</p></details>
     <details><summary>How do I get Premium?</summary>
-      <p>Tap "Get a Key" on a Premium plan to message us on WhatsApp and buy a license key. Then open Redeem Key in your panel and enter it — Premium (unlimited bots) activates instantly for 2, 7 or 30 days.</p></details>
+      <p>Tap "Get a Key" on a Premium plan to message us on WhatsApp and buy a license key. Then open Redeem Key in your panel and enter it — Premium (unlimited bots) activates instantly for 15 or 60 days. There is also a Lifetime plan that never expires — ask for its price on WhatsApp.</p></details>
     <details><summary>How do I pay?</summary>
       <p>Payment is taken by the owner directly on WhatsApp — JazzCash and EasyPaisa are accepted. Your key is sent right after payment.</p></details>
     <details><summary>Is my bot token safe?</summary>
@@ -1625,19 +1764,14 @@ REDEEM_HTML = """<!doctype html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Redeem Key — MR X Bot Hosting</title>""" + CSS + """</head><body>
 <header><div class="logo">MR X BOT HOSTING</div>
-<nav><a class="ghost" href="{{ url_for('dashboard') }}">← Dashboard</a>
-<a class="ghost" href="{{ url_for('my_keys') }}">🎟️ My Keys</a>
-<a class="ghost" href="{{ url_for('profile') }}">👤 Profile</a>
-<a class="ghost" href="{{ url_for('help_page') }}">❓ Help</a>
-<a class="ghost" target="_blank" rel="noopener" href="https://wa.me/{{ settings.whatsapp }}">💬 Support</a>
-<a href="{{ url_for('logout') }}">Logout</a></nav></header>
+<nav><a class="ghost" href="{{ url_for('dashboard') }}">← Dashboard</a></nav></header>
 <main><div class="wrap"><div class="card" style="max-width:560px;margin:0 auto">
 <h2>🎟️ Redeem Premium Key</h2>
 {% if flash %}<div class="{{ 'okmsg' if flash.kind == 'ok' else 'err' }}">{{ flash.msg }}</div>{% endif %}
 {% if error %}<div class="err">{{ error }}</div>{% endif %}
 <p class="muted" style="font-size:15px">Your current plan:
-<span class="badge {{ 'plan-premium' if plan == 'Premium' else 'plan-free' }}">{{ plan }}</span>
-{% if plan == 'Premium' %} — active until <b>{{ expiry }}</b>{% endif %}</p>
+<span class="badge {{ plan_class }}">{{ plan }}</span>
+{% if lifetime %} — ♾️ Lifetime, no expiry{% elif premium %} — active until <b>{{ expiry }}</b>{% endif %}</p>
 <form method="post">
   <label>License key</label>
   <input type="text" name="key" placeholder="MRX-XXXXXX-XXXXXX-XXXXXX" required
@@ -1651,12 +1785,18 @@ a new key extends your Premium from your current expiry date.</p>
 
 USER_HEADER = """<header><div class="logo">MR X BOT HOSTING</div>
 <nav>
+<a class="ghost" href="{{ url_for('dashboard') }}">← Dashboard</a>
+</nav></header>"""
+
+DASH_HEADER = """<header><div class="logo">MR X BOT HOSTING</div>
+<nav>
 <a class="ghost" href="{{ url_for('dashboard') }}">🏠 Dashboard</a>
 <a class="ghost" href="{{ url_for('bots_page') }}">🤖 My Bots</a>
 <a class="ghost" href="{{ url_for('websites') }}">🌐 My Websites</a>
 <a class="ghost" href="{{ url_for('templates_page') }}">🧩 Templates</a>
 <a class="ghost" href="{{ url_for('my_keys') }}">🎟️ My Keys</a>
 <a class="ghost" href="{{ url_for('tickets') }}">🎫 Tickets</a>
+<a class="ghost" href="{{ url_for('community') }}">💬 Community</a>
 <a class="ghost" href="{{ url_for('notifications') }}">🔔{% if notif_unread %} ({{ notif_unread }}){% endif %}</a>
 <a class="ghost" href="{{ url_for('profile') }}">👤 Profile</a>
 <a class="ghost" href="{{ url_for('help_page') }}">❓ Help</a>
@@ -1668,17 +1808,17 @@ USER_HEADER = """<header><div class="logo">MR X BOT HOSTING</div>
 DASH_HTML = """<!doctype html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MR X Bot Hosting — Dashboard</title>""" + CSS + """</head><body>
-""" + USER_HEADER + """
+""" + DASH_HEADER + """
 <main><div class="wrap">
 
 <div class="card" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px">
   <div>
     <h2 style="margin:0 0 6px">👋 {{ user.name|e }}</h2>
     <span class="muted">@{{ user.username|e }} · Bots used: <b style="color:#eee">{{ bots|length }} / {{ limit_label }}</b>
-    {% if plan == 'Premium' %} · Premium until <b style="color:#eee">{{ expiry }}</b>{% endif %}</span>
+    {% if lifetime %} · ♾️ Lifetime — no expiry{% elif premium %} · {{ plan }} until <b style="color:#eee">{{ expiry }}</b>{% endif %}</span>
   </div>
-  <span class="badge {{ 'plan-premium' if plan == 'Premium' else 'plan-free' }}" style="font-size:16px;padding:8px 20px">
-    {{ plan|upper }} PLAN</span>
+  <span class="badge {{ plan_class }}" style="font-size:16px;padding:8px 20px">
+    {% if tier == 'vip3' %}👑 {% endif %}{{ plan|upper }} PLAN</span>
 </div>
 
 {% if flash %}<div class="{{ 'okmsg' if flash.kind == 'ok' else 'err' }}">{{ flash.msg }}</div>{% endif %}
@@ -1689,16 +1829,29 @@ DASH_HTML = """<!doctype html><html><head><meta charset="utf-8">
   <div class="stat"><div class="num">{{ stats.total }}</div><div class="lbl">My Bots</div></div>
   <div class="stat"><div class="num">{{ stats.running }}</div><div class="lbl">Running</div></div>
   <div class="stat"><div class="num">{{ plan }}</div><div class="lbl">Current Plan</div></div>
-  <div class="stat"><div class="num">{{ days_left if plan == 'Premium' else '—' }}</div><div class="lbl">Premium Days Left</div></div>
+  <div class="stat"><div class="num">{{ '∞' if lifetime else (days_left if premium else '—') }}</div><div class="lbl">Premium Days Left</div></div>
   <div class="stat"><div class="num">{{ stats.sites }}</div><div class="lbl">My Websites</div></div>
 </div>
-{% if plan == 'Premium' %}
+{% if premium %}
 <div class="card" style="padding:18px 24px">
   <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px">
-    <b>💎 Premium active</b>
-    <span class="muted">{{ days_left }} day(s) left · until {{ expiry }}</span>
+    <b>{% if tier == 'vip3' %}👑 VIP 3{% elif tier != 'premium' %}💎 {{ plan }}{% else %}💎 Premium{% endif %} active</b>
+    {% if lifetime %}<span class="muted">♾️ Lifetime — no expiry, ever</span>
+    {% else %}<span class="muted">{{ days_left }} day(s) left · until {{ expiry }}</span>{% endif %}
   </div>
-  <div class="pbar"><div style="width:{{ bar_pct }}%"></div></div>
+  {% if not lifetime %}<div class="pbar"><div style="width:{{ bar_pct }}%"></div></div>{% endif %}
+</div>
+{% endif %}
+
+{% if tier == 'vip3' %}
+<div class="card">
+<h2>🎁 Gift 7 Days Premium</h2>
+<p class="muted" style="margin-top:0">VIP 3 perk: gift <b style="color:#eee">7 days of Premium (PRO)</b>
+to any registered user — free, nothing is deducted from your plan. One gift goes to one user.</p>
+<form method="post" action="{{ url_for('gift_premium') }}" style="display:flex;gap:10px;flex-wrap:wrap">
+  <input type="text" name="username" placeholder="Recipient username (e.g. friend123)" required style="flex:1;min-width:180px;margin:0">
+  <button type="submit">🎁 Gift 7 Days Premium</button>
+</form>
 </div>
 {% endif %}
 
@@ -1717,6 +1870,8 @@ DASH_HTML = """<!doctype html><html><head><meta charset="utf-8">
     <div class="qt">Redeem Key</div><div class="qs">Activate or extend Premium instantly</div></a>
   <a class="quick" href="{{ url_for('tickets') }}"><div class="qi">🎫</div>
     <div class="qt">Support Tickets</div><div class="qs">Questions? We reply inside the panel</div></a>
+  <a class="quick" href="{{ url_for('community') }}"><div class="qi">💬</div>
+    <div class="qt">Community</div><div class="qs">Chat with every MR X user in one room</div></a>
 </div>
 </div>
 
@@ -1728,22 +1883,23 @@ pro feature. Pick a plan and tap <b style="color:#eee">Get a Key</b> — you wil
 straight to our WhatsApp to buy your key.</p>
 <div style="display:flex;gap:14px;flex-wrap:wrap">
   <div class="planbox">
-    <div class="pname">PREMIUM · 2 DAYS</div>
-    <div class="pprice">Rs. {{ settings.price_2 }}</div>
-    <a class="btn" target="_blank" rel="noopener"
-       href="https://wa.me/{{ settings.whatsapp }}?text={{ ('Assalam-o-Alaikum! I want to buy a Premium key (2 Days - Rs. ' ~ settings.price_2 ~ ') for MR X Bot Hosting. My username is: ' ~ user.username)|urlencode }}">Get a Key</a>
-  </div>
-  <div class="planbox">
-    <div class="pname">PREMIUM · 7 DAYS</div>
+    <div class="pname">PREMIUM · 15 DAYS</div>
     <div class="pprice">Rs. {{ settings.price_7 }}</div>
     <a class="btn" target="_blank" rel="noopener"
-       href="https://wa.me/{{ settings.whatsapp }}?text={{ ('Assalam-o-Alaikum! I want to buy a Premium key (7 Days - Rs. ' ~ settings.price_7 ~ ') for MR X Bot Hosting. My username is: ' ~ user.username)|urlencode }}">Get a Key</a>
+       href="https://wa.me/{{ settings.whatsapp }}?text={{ ('Assalam-o-Alaikum! I want to buy a Premium key (15 Days - Rs. ' ~ settings.price_7 ~ ') for MR X Bot Hosting. My username is: ' ~ user.username)|urlencode }}">Get a Key</a>
   </div>
   <div class="planbox">
-    <div class="pname">PREMIUM · 30 DAYS</div>
+    <div class="pname">PREMIUM · 60 DAYS</div>
     <div class="pprice">Rs. {{ settings.price_30 }}</div>
     <a class="btn" target="_blank" rel="noopener"
-       href="https://wa.me/{{ settings.whatsapp }}?text={{ ('Assalam-o-Alaikum! I want to buy a Premium key (30 Days - Rs. ' ~ settings.price_30 ~ ') for MR X Bot Hosting. My username is: ' ~ user.username)|urlencode }}">Get a Key</a>
+       href="https://wa.me/{{ settings.whatsapp }}?text={{ ('Assalam-o-Alaikum! I want to buy a Premium key (60 Days - Rs. ' ~ settings.price_30 ~ ') for MR X Bot Hosting. My username is: ' ~ user.username)|urlencode }}">Get a Key</a>
+  </div>
+  <div class="planbox">
+    <div class="pname">♾️ LIFETIME</div>
+    <div class="pprice" style="font-size:21px;padding:6px 0 2px">Price on WhatsApp</div>
+    <p class="muted" style="margin:4px 0 12px">One payment — no expiry, ever.</p>
+    <a class="btn" target="_blank" rel="noopener"
+       href="https://wa.me/{{ settings.whatsapp }}?text={{ ('Assalam-o-Alaikum! I want the Lifetime plan for MR X Bot Hosting. Please tell me its price. My username is: ' ~ user.username)|urlencode }}">💬 Price on WhatsApp</a>
   </div>
 </div>
 <p class="muted" style="margin-bottom:0">Already bought a key? Open <b>Redeem Key</b> in the menu and enter it — Premium activates instantly.</p>
@@ -1917,7 +2073,7 @@ LOG_HTML = """<!doctype html><html><head><meta charset="utf-8">
   <form class="inline" method="post" action="{{ clear_url }}" onsubmit="return confirm('Clear this log file?')"><button class="red" type="submit">🧹 Clear log</button></form>
 </div>
 <pre class="log" id="logbox">{{ log_text|e }}</pre>
-<p class="muted">Auto-refreshes every 5 seconds (pauses while you search). Showing the last 300 lines.</p>
+<p class="muted">Auto-refreshes every 5 seconds (pauses while you search). Showing the last {{ tail }} lines.</p>
 <div class="card" style="margin-top:18px">
 <h2 style="font-size:17px">⌨️ Web Console — send input to the running bot</h2>
 <form method="post" action="{{ url_for('bot_console', bot_id=bot_id) }}" style="display:flex;gap:10px">
@@ -1951,6 +2107,11 @@ LOG_HTML = """<!doctype html><html><head><meta charset="utf-8">
 
 ADMIN_NAV = """<header><div class="logo">MR X — ADMIN</div>
 <nav>
+<a class="ghost" href="{{ url_for('admin_home') }}">← Dashboard</a>
+</nav></header>"""
+
+ADMIN_HOME_NAV = """<header><div class="logo">MR X — ADMIN</div>
+<nav>
 <a class="ghost" href="{{ url_for('admin_home') }}">📊 Stats</a>
 <a class="ghost" href="{{ url_for('admin_analytics') }}">📈 Analytics</a>
 <a class="ghost" href="{{ url_for('admin_users') }}">👥 Users</a>
@@ -1967,7 +2128,7 @@ ADMIN_NAV = """<header><div class="logo">MR X — ADMIN</div>
 ADMIN_HOME_HTML = """<!doctype html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Admin — MR X Bot Hosting</title>""" + CSS + """</head><body>
-""" + ADMIN_NAV + """
+""" + ADMIN_HOME_NAV + """
 <main><div class="wrap">
 <h2 style="font-size:26px">Admin Panel</h2>
 {% if flash %}<div class="{{ 'okmsg' if flash.kind == 'ok' else 'err' }}">{{ flash.msg }}</div>{% endif %}
@@ -1986,6 +2147,7 @@ ADMIN_HOME_HTML = """<!doctype html><html><head><meta charset="utf-8">
 <a class="btn grey" href="{{ url_for('admin_users') }}">👥 Manage Users</a>
 <a class="btn grey" href="{{ url_for('admin_bots') }}">🤖 Manage All Bots</a>
 <a class="btn grey" href="{{ url_for('admin_analytics') }}">📈 Analytics</a>
+<a class="btn grey" href="{{ url_for('admin_community') }}">💬 Community Chat</a>
 <a class="btn grey" href="{{ url_for('admin_backup') }}">⬇ Full Backup</a>
 <a class="btn grey" href="{{ url_for('admin_settings') }}">⚙️ Settings</a>
 <form class="inline" method="post" action="{{ url_for('admin_stop_all') }}"><button class="red" type="submit">⏹ Stop ALL Bots</button></form>
@@ -1993,6 +2155,14 @@ ADMIN_HOME_HTML = """<!doctype html><html><head><meta charset="utf-8">
 <p class="muted" style="margin-top:16px">Sell a key → the buyer registers on the landing page →
 redeems the key in their panel → Premium activates instantly for the key's duration.</p>
 </div>
+{% if gifts %}
+<div class="card">
+<h2>🎁 Recent Premium Gifts (VIP 3)</h2>
+<ul class="act-list">
+{% for g in gifts %}<li>@{{ g.giver|e }} gifted {{ g.days }} days Premium to @{{ g.receiver|e }} <span class="when">· {{ g.when }}</span></li>{% endfor %}
+</ul>
+</div>
+{% endif %}
 </div></main>
 """ + FOOTER + """</body></html>"""
 
@@ -2015,7 +2185,7 @@ ADMIN_USERS_HTML = """<!doctype html><html><head><meta charset="utf-8">
 {% for u in users %}
 <tr>
   <td><a href="{{ url_for('admin_user_detail', user_id=u.id) }}"><b>{{ u.name|e }}</b></a><br><span class="muted">@{{ u.username|e }}{% if u.email %} · {{ u.email|e }}{% endif %}</span></td>
-  <td><span class="badge {{ 'plan-premium' if u.plan == 'Premium' else 'plan-free' }}">{{ u.plan }}</span></td>
+  <td><span class="badge {{ u.plan_class }}">{{ u.plan }}</span></td>
   <td>{{ u.expiry }}</td>
   <td>{{ u.bot_count }}</td>
   <td>{{ u.joined }}</td>
@@ -2027,7 +2197,7 @@ ADMIN_USERS_HTML = """<!doctype html><html><head><meta charset="utf-8">
              style="width:80px;display:inline-block;padding:8px;margin:0">
       <button type="submit">+ Days Premium</button>
     </form>
-    {% if u.plan == 'Premium' %}
+    {% if u.is_paid %}
     <form class="inline" method="post" action="{{ url_for('admin_user_revoke_premium', user_id=u.id) }}"
           onsubmit="return confirm('Revoke Premium from this user right now?')">
       <button class="red" type="submit">Revoke Premium</button></form>
@@ -2075,11 +2245,18 @@ They stay listed in the table below as <b>unused</b> until redeemed.</p>
 <div class="card">
 <h2>Generate Keys</h2>
 <form method="post" action="{{ url_for('admin_keys_generate') }}">
-  <label>Premium plan duration</label>
+  <label>Plan tier</label>
+  <select name="plan">
+    <option value="premium" selected>Premium (PRO)</option>
+    <option value="vip1">VIP 1</option>
+    <option value="vip2">VIP 2</option>
+    <option value="vip3">VIP 3</option>
+  </select>
+  <label>Duration</label>
   <select name="duration_days">
-    <option value="2">Premium — 2 Days</option>
-    <option value="7">Premium — 7 Days</option>
-    <option value="30" selected>Premium — 30 Days</option>
+    <option value="15">15 Days — Rs. 150</option>
+    <option value="60" selected>60 Days — Rs. 400</option>
+    <option value="lifetime">♾️ Lifetime — Premium only, no expiry ever</option>
   </select>
   <label>Custom duration in days (optional — overrides the choice above)</label>
   <input type="number" name="custom_days" min="1" max="3650" placeholder="Leave empty to use the plan above">
@@ -2099,11 +2276,12 @@ They stay listed in the table below as <b>unused</b> until redeemed.</p>
 {% if keys %}
 <div class="tablewrap">
 <table>
-<tr><th>Key</th><th>Duration</th><th>Status</th><th>Used By</th><th>Created</th><th>Action</th></tr>
+<tr><th>Key</th><th>Plan</th><th>Duration</th><th>Status</th><th>Used By</th><th>Created</th><th>Action</th></tr>
 {% for k in keys %}
 <tr>
   <td><code class="key">{{ k.code }}</code></td>
-  <td>{{ k.duration_days }} days</td>
+  <td>{{ k.plan_label }}</td>
+  <td>{{ k.duration_label }}</td>
   <td><span class="badge key-{{ k.status }}">{{ k.status }}</span></td>
   <td>{% if k.used_by_name %}@{{ k.used_by_name|e }}<br><span class="muted">{{ k.used_at }}</span>{% else %}—{% endif %}</td>
   <td>{{ k.created }}</td>
@@ -2276,13 +2454,34 @@ time, or every N hours. Current setting:
 <h2>🧪 Environment Variables</h2>
 <p class="muted" style="font-size:15px">One variable per line, as <b>KEY=value</b>. These are passed
 to your bot when it starts (read them with os.environ). BOT_TOKEN is managed by the token form above.
-Restart the bot to apply changes.</p>
+Saved values are hidden (<b>KEY=••••</b>) — type a new value to change one, leave the •••• to keep it,
+delete the line to remove it. Restart the bot to apply changes.</p>
 <form method="post" action="{{ url_for('bot_env', bot_id=bot.id) }}">
   <textarea name="env" style="font-family:Consolas,monospace;min-height:130px"
     placeholder="MY_FLAG=hello&#10;MODE=production">{{ extras|e }}</textarea>
   <button type="submit">Save Variables</button>
 </form>
 </div>
+
+{% if can_public %}
+<div class="card">
+<h2>🌐 Public Status Page <span class="tbadge tb-vip2">VIP 2+</span></h2>
+<p class="muted" style="font-size:15px">Share a public page that shows only this bot's
+name, status and uptime — no token, no logs, no login needed. Anyone with the link can view it.</p>
+{% if bot.status_public and bot.public_id %}
+<p style="font-size:15.5px">Your link: <a href="{{ request.host_url }}status/b/{{ bot.public_id }}" target="_blank" rel="noopener">{{ request.host_url }}status/b/{{ bot.public_id }}</a></p>
+<form method="post" action="{{ url_for('bot_public_toggle', bot_id=bot.id) }}">
+  <input type="hidden" name="action" value="off">
+  <button class="grey" type="submit">Turn Public Page OFF</button>
+</form>
+{% else %}
+<form method="post" action="{{ url_for('bot_public_toggle', bot_id=bot.id) }}">
+  <input type="hidden" name="action" value="on">
+  <button type="submit">Turn Public Page ON</button>
+</form>
+{% endif %}
+</div>
+{% endif %}
 
 </div></main>
 """ + FOOTER + DROPZONE_JS + """</body></html>"""
@@ -2297,7 +2496,7 @@ PROFILE_HTML = """<!doctype html><html><head><meta charset="utf-8">
 <div class="card">
 <h2>👤 My Profile</h2>
 <p class="muted" style="font-size:15px">Username: <b style="color:#eee">@{{ user.username|e }}</b>
- · Plan: <span class="badge {{ 'plan-premium' if plan == 'Premium' else 'plan-free' }}">{{ plan }}</span></p>
+ · Plan: <span class="badge {{ plan_class }}">{{ plan }}</span></p>
 <form method="post" action="{{ url_for('profile_details') }}">
   <label>Display name</label>
   <input type="text" name="name" value="{{ user.name|e }}" required>
@@ -2331,6 +2530,27 @@ personal API key — list bots, start and stop them over HTTP.</p>
 ZIP. Bot tokens are never included in downloads — re-add them after a restore.</p>
 <a class="btn grey" href="{{ url_for('backup_my_bots') }}">Download Backup (.zip)</a>
 </div>
+
+{% if can_vip2 %}
+<div class="card">
+<h2>📦 Full Account Export <span class="tbadge tb-vip2">VIP 2+</span></h2>
+<p class="muted" style="font-size:15px">One ZIP with <b style="color:#eee">everything</b>: all your
+bots' files, all your websites, and your activity log. (Bot tokens are never included.)</p>
+<a class="btn" href="{{ url_for('export_full') }}">Download Full Export (.zip)</a>
+</div>
+
+<div class="card">
+<h2>🎨 Panel Accent <span class="tbadge tb-vip2">VIP 2+</span></h2>
+<p class="muted" style="font-size:15px">Pick your own accent colour — it applies to your
+panel only, everywhere you are logged in.</p>
+<form method="post" action="{{ url_for('profile_accent') }}" style="display:flex;gap:10px;flex-wrap:wrap">
+  {% for a in ['gold', 'blue', 'green', 'violet', 'pink'] %}
+  <button type="submit" name="accent" value="{{ a }}" class="{{ 'grey' if accent != a else '' }}"
+          style="text-transform:capitalize">{{ '✓ ' if accent == a else '' }}{{ a }}</button>
+  {% endfor %}
+</form>
+</div>
+{% endif %}
 
 <div class="card" style="border-color:rgba(248,113,113,.5)">
 <h2 style="color:#f87171">⚠️ Delete My Account</h2>
@@ -2422,7 +2642,7 @@ WEBSITES_HTML = """<!doctype html><html><head><meta charset="utf-8">
   editor, live preview, one-click deploy and ready-made templates.</p>
   <p style="margin:22px 0 6px"><a class="btn" style="padding:13px 30px;font-size:15.5px"
      href="{{ url_for('dashboard') }}">💎 See Premium Plans</a></p>
-  <p class="muted">Keys from Rs. {{ settings.price_2 }} · activate instantly</p>
+  <p class="muted">Keys from Rs. {{ settings.price_7 }} · activate instantly</p>
 </div>
 {% else %}
 <div class="card">
@@ -2471,7 +2691,19 @@ to write your site right here in the panel (no files needed), or upload a
         <div><div class="k">Files</div><div class="v">{{ s.files }}</div></div>
         <div><div class="k">Size</div><div class="v">{{ s.size_label }}</div></div>
         <div><div class="k">Created</div><div class="v">{{ s.created_label }}</div></div>
+        {% if show_vip %}<div><div class="k">Views 👁</div><div class="v">{{ s.views_total }} · {{ s.views_today }} today</div></div>{% endif %}
       </div>
+      {% if show_vip and s.versions %}
+      <div style="margin-bottom:14px">
+        <span class="muted" style="font-size:13px">🕘 VERSIONS:</span>
+        {% for v in s.versions %}
+        <form class="inline" method="post" action="{{ url_for('site_rollback', sitename=s.name, vid=v.id) }}"
+              onsubmit="return confirm('Roll back {{ s.name|e }} to the {{ v.label|e }} version? Your current files are saved as a new version first.')">
+          <button class="grey" type="submit" style="min-height:38px;padding:6px 12px">↩ {{ v.label }}</button>
+        </form>
+        {% endfor %}
+      </div>
+      {% endif %}
       {% if premium %}
       <form method="post" enctype="multipart/form-data"
             action="{{ url_for('upload_site', sitename=s.name) }}"
@@ -2611,11 +2843,9 @@ ADMIN_SETTINGS_HTML = """<!doctype html><html><head><meta charset="utf-8">
 <form method="post" action="{{ url_for('admin_settings') }}">
   <label>WhatsApp number for key sales &amp; support (with country code, digits only)</label>
   <input type="text" name="whatsapp" value="{{ settings.whatsapp|e }}">
-  <label>Premium price — 2 days (Rs.)</label>
-  <input type="number" name="price_2" value="{{ settings.price_2 }}" min="0">
-  <label>Premium price — 7 days (Rs.)</label>
+  <label>Premium price — 15 days (Rs.)</label>
   <input type="number" name="price_7" value="{{ settings.price_7 }}" min="0">
-  <label>Premium price — 30 days (Rs.)</label>
+  <label>Premium price — 60 days (Rs.)</label>
   <input type="number" name="price_30" value="{{ settings.price_30 }}" min="0">
   <label>Free plan bot limit (bots per free user)</label>
   <input type="number" name="free_limit" value="{{ settings.free_limit }}" min="0" max="1000">
@@ -2648,7 +2878,7 @@ ADMIN_USER_DETAIL_HTML = """<!doctype html><html><head><meta charset="utf-8">
 <tr><th style="width:210px">Email</th><td>{{ u.email|e or '—' }}</td></tr>
 <tr><th>Joined</th><td>{{ u.joined }}</td></tr>
 <tr><th>Last Login</th><td>{{ u.last_login_fmt }}{% if u.last_ip %} · IP {{ u.last_ip|e }}{% endif %}</td></tr>
-<tr><th>Plan</th><td><span class="badge {{ 'plan-premium' if u.plan == 'Premium' else 'plan-free' }}">{{ u.plan }}</span></td></tr>
+<tr><th>Plan</th><td><span class="badge {{ u.plan_class }}">{{ u.plan }}</span></td></tr>
 <tr><th>Premium Until</th><td>{{ u.expiry }}</td></tr>
 <tr><th>Status</th><td>{% if u.banned %}<span class="badge banned">banned</span>{% else %}<span class="badge running">active</span>{% endif %}</td></tr>
 </table>
@@ -2886,6 +3116,10 @@ def _dash_context(user):
         "user": user,
         "bots": bots,
         "plan": user_plan_name(user),
+        "plan_class": plan_badge_class(user),
+        "premium": premium,
+        "tier": user_tier(user),
+        "lifetime": user_is_lifetime(user),
         "expiry": fmt_date(user.get("premium_until")),
         "limit_label": "Unlimited" if premium else str(free_bot_limit()),
         "at_limit": at_limit,
@@ -2940,12 +3174,26 @@ def redeem():
                 error = "This key has been revoked. Please contact the seller."
             else:
                 now = int(time.time())
-                base = max(now, int(user.get("premium_until") or 0))
-                new_expiry = base + int(rec["duration_days"]) * 86400
+                key_plan = rec.get("plan") or "premium"
+                if key_plan not in TIER_ORDER or key_plan == "free":
+                    key_plan = "premium"
+                is_lifetime_key = bool(rec.get("lifetime"))
                 users = load_users()
                 for u in users["users"]:
                     if u["id"] == user["id"]:
-                        u["premium_until"] = new_expiry
+                        # Tier only ever moves UP while a plan is active;
+                        # an expired plan restarts at the key's tier.
+                        cur_tier = user_tier(u)
+                        if TIER_ORDER[key_plan] >= TIER_ORDER[cur_tier]:
+                            u["tier"] = key_plan
+                        if is_lifetime_key:
+                            u["lifetime"] = True
+                            u["premium_until"] = 0
+                        else:
+                            base = max(now, int(u.get("premium_until") or 0))
+                            u["premium_until"] = (base + int(
+                                rec["duration_days"]) * 86400)
+                        new_expiry = u.get("premium_until") or 0
                 save_users(users)
                 rec["status"] = "used"
                 rec["used_by"] = user["id"]
@@ -2954,13 +3202,87 @@ def redeem():
                 rec["resulting_expiry"] = new_expiry
                 save_keys(data)
                 _credit_referrer(user)  # v4: referral bonus, first redeem only
-                flash("🎉 Premium activated! Your Premium is now active until %s."
-                      % fmt_date(new_expiry))
+                if is_lifetime_key:
+                    flash("🎉 ♾️ Lifetime Premium activated — no expiry, ever!")
+                else:
+                    flash("🎉 %s activated! Your plan is now active until %s."
+                          % (TIER_LABELS[key_plan], fmt_date(new_expiry)))
                 return redirect(url_for("dashboard"))
     user = current_user()
     return render_template_string(
         REDEEM_HTML, error=error, flash=pop_flash(),
-        plan=user_plan_name(user), expiry=fmt_date(user.get("premium_until")))
+        plan=user_plan_name(user), expiry=fmt_date(user.get("premium_until")),
+        premium=user_is_premium(user), lifetime=user_is_lifetime(user),
+        plan_class=plan_badge_class(user))
+
+
+# --------------------------------------------------------------------------
+# VIP 3 gift — gift GIFT_DAYS of Premium (PRO) to any registered user
+# --------------------------------------------------------------------------
+GIFTS_FILE = os.path.join(DATA_DIR, "gifts.json")
+
+
+def load_gifts():
+    return _load_json(GIFTS_FILE, {"gifts": []})
+
+
+@app.route("/gift/premium", methods=["POST"])
+@user_required
+def gift_premium():
+    giver = current_user()
+    if user_tier(giver) != "vip3":
+        flash("🎁 Gifting Premium is a VIP 3 perk.", "err")
+        return redirect(url_for("dashboard"))
+    target_name = (request.form.get("username") or "").strip().lstrip("@")
+    target = find_user_by_username(target_name)
+    if target is None:
+        flash("No registered user with username '%s'." % target_name, "err")
+        return redirect(url_for("dashboard"))
+    if target["id"] == giver["id"]:
+        flash("You cannot gift Premium to yourself.", "err")
+        return redirect(url_for("dashboard"))
+    now = int(time.time())
+    with _store_lock:
+        users = load_users()
+        g = next((u for u in users["users"] if u["id"] == giver["id"]), None)
+        t = next((u for u in users["users"] if u["id"] == target["id"]), None)
+        if g is None or t is None:
+            flash("Something went wrong — please try again.", "err")
+            return redirect(url_for("dashboard"))
+        if GIFT_DEDUCTS_FROM_GIVER and not user_is_lifetime(g):
+            remaining = int(g.get("premium_until") or 0) - now
+            if remaining < GIFT_DAYS * 86400:
+                flash("You need at least %d days of your own plan left to "
+                      "gift." % GIFT_DAYS, "err")
+                return redirect(url_for("dashboard"))
+            g["premium_until"] = int(g["premium_until"]) - GIFT_DAYS * 86400
+        was_paid = user_is_premium(t) or user_is_lifetime(t)
+        base = max(now, int(t.get("premium_until") or 0))
+        t["premium_until"] = base + GIFT_DAYS * 86400
+        if not was_paid:
+            # A free receiver becomes PRO; an already-paid receiver keeps
+            # their (possibly higher) tier and just gains the days.
+            t["tier"] = "premium"
+        new_expiry = t["premium_until"]
+        save_users(users)
+        gifts = load_gifts()
+        gifts["gifts"].append({
+            "giver": giver["username"], "receiver": t["username"],
+            "days": GIFT_DAYS, "ts": now,
+            "deducted": bool(GIFT_DEDUCTS_FROM_GIVER),
+        })
+        gifts["gifts"] = gifts["gifts"][-200:]
+        _save_json(GIFTS_FILE, gifts)
+    log_activity(giver["id"], "🎁 You gifted %d days of Premium to @%s"
+                 % (GIFT_DAYS, target["username"]))
+    log_activity(target["id"], "🎁 @%s gifted you %d days of Premium"
+                 % (giver["username"], GIFT_DAYS))
+    notify(target["id"], "gift",
+           "🎁 @%s gifted you %d days of Premium (PRO)! Active until %s."
+           % (giver["username"], GIFT_DAYS, fmt_date(new_expiry)))
+    flash("🎁 Gift sent! @%s now has Premium until %s."
+          % (target["username"], fmt_date(new_expiry)))
+    return redirect(url_for("dashboard"))
 
 
 # --------------------------------------------------------------------------
@@ -2983,6 +3305,11 @@ def add_bot():
                 flash("Free plan limit reached — redeem a Premium key for "
                       "unlimited bots.", "err")
             return redirect(url_for("dashboard"))
+    if not is_admin() and _request_upload_too_big(user):
+        flash("That upload is too big — max %d MB on your plan "
+              "(VIP 3 gets 50 MB)." % (_upload_limit_bytes(user) // 1048576),
+              "err")
+        return redirect(url_for("add_bot_page"))
     name = (request.form.get("name") or "").strip()
     token = (request.form.get("token") or "").strip()
     auto_restart = bool(request.form.get("auto_restart"))
@@ -3104,10 +3431,12 @@ def logs(bot_id):
     if not can_access_bot(bot):
         abort(404)
     path = bot_log_path(bot_id)
+    owner = get_user(bot.get("owner"))
+    tail = 1000 if owner is not None and user_tier(owner) == "vip3" else 300
     text = ""
     if os.path.exists(path):
         with open(path, errors="replace") as f:
-            text = "".join(f.readlines()[-300:])
+            text = "".join(f.readlines()[-tail:])
     if not text:
         text = "(no logs yet — start the bot first)"
     if is_admin():
@@ -3115,7 +3444,7 @@ def logs(bot_id):
     else:
         back_url, back_label = url_for("dashboard"), "← Dashboard"
     return render_template_string(
-        LOG_HTML, name=bot["name"], log_text=text, bot_id=bot_id,
+        LOG_HTML, name=bot["name"], log_text=text, bot_id=bot_id, tail=tail,
         back_url=back_url, back_label=back_label,
         download_url=url_for("logs_download", bot_id=bot_id),
         clear_url=url_for("logs_clear", bot_id=bot_id))
@@ -3129,9 +3458,13 @@ def logs(bot_id):
 @user_required
 def profile():
     user = current_user()
-    return render_template_string(PROFILE_HTML, user=user,
-                                  plan=user_plan_name(user),
-                                  flash=pop_flash())
+    return render_template_string(
+        PROFILE_HTML, user=user, plan=user_plan_name(user),
+        plan_class=plan_badge_class(user), premium=user_is_premium(user),
+        tier=user_tier(user), lifetime=user_is_lifetime(user),
+        accent=user.get("accent") or "gold",
+        can_vip2=tier_at_least(user, "vip2"),
+        flash=pop_flash())
 
 
 @app.route("/profile/details", methods=["POST"])
@@ -3227,6 +3560,68 @@ def site_no_slash(sitename):
     return redirect("/s/%s/" % sitename, code=301)
 
 
+def _count_site_view(sitename):
+    """Increment a hosted site's view counters (total + today)."""
+    try:
+        with _store_lock:
+            data = load_sites()
+            rec = data["sites"].get(sitename)
+            if rec is None:
+                return
+            today = datetime.now().strftime("%Y-%m-%d")
+            rec["views_total"] = int(rec.get("views_total") or 0) + 1
+            if rec.get("views_day") == today:
+                rec["views_today"] = int(rec.get("views_today") or 0) + 1
+            else:
+                rec["views_day"] = today
+                rec["views_today"] = 1
+            save_sites(data)
+    except Exception:
+        pass
+
+
+SITE_VERSIONS_DIR = os.path.join(DATA_DIR, "site_versions")
+
+
+def _site_versions_root(username, sitename):
+    return os.path.join(SITE_VERSIONS_DIR, username, sitename)
+
+
+def _snapshot_site(username, sitename):
+    """Save a copy of the site's current files as a version (last 3 kept)."""
+    src = site_dir(username, sitename)
+    if not os.path.isdir(src):
+        return
+    root = _site_versions_root(username, sitename)
+    os.makedirs(root, exist_ok=True)
+    vid = datetime.now().strftime("%Y%m%d%H%M%S")
+    dest = os.path.join(root, vid)
+    n = 1
+    while os.path.exists(dest):
+        n += 1
+        dest = os.path.join(root, "%s-%d" % (vid, n))
+    shutil.copytree(src, dest)
+    versions = sorted(os.listdir(root))
+    for old in versions[:-3]:
+        shutil.rmtree(os.path.join(root, old), ignore_errors=True)
+
+
+def _list_site_versions(username, sitename):
+    root = _site_versions_root(username, sitename)
+    if not os.path.isdir(root):
+        return []
+    out = []
+    for vid in sorted(os.listdir(root), reverse=True):
+        label = vid
+        try:
+            label = datetime.strptime(
+                vid[:14], "%Y%m%d%H%M%S").strftime("%d %b, %H:%M")
+        except ValueError:
+            pass
+        out.append({"id": vid, "label": label})
+    return out
+
+
 @app.route("/s/<sitename>/", defaults={"rest": ""})
 @app.route("/s/<sitename>/<path:rest>")
 def serve_site(sitename, rest):
@@ -3244,6 +3639,8 @@ def serve_site(sitename, rest):
     rel = rest or ""
     if rel == "" or rel.endswith("/"):
         rel += "index.html"
+    if os.path.isfile(os.path.join(root, rel)):
+        _count_site_view(sitename)
     try:
         return send_from_directory(root, rel)
     except NotFound:
@@ -3261,19 +3658,27 @@ def serve_site(sitename, rest):
 @user_required
 def websites():
     user = current_user()
+    show_vip = tier_at_least(user, "vip2")
+    today = datetime.now().strftime("%Y-%m-%d")
     rows = []
     for rec in user_sites(user["id"]):
         r = dict(rec)
         r["url"] = "/s/%s/" % r["name"]
         r["size_label"] = fmt_size(r.get("size") or 0)
         r["created_label"] = fmt_date(r.get("created"))
+        r["views_total"] = int(rec.get("views_total") or 0)
+        r["views_today"] = (int(rec.get("views_today") or 0)
+                            if rec.get("views_day") == today else 0)
+        r["versions"] = (_list_site_versions(user["username"], r["name"])
+                         if show_vip else [])
         rows.append(r)
     limit = user_site_limit(user)
     premium = user_is_premium(user)
     return render_template_string(
         WEBSITES_HTML, user=user, sites=rows, plan=user_plan_name(user),
         limit=limit, limit_label="Unlimited" if premium else str(limit),
-        at_limit=len(rows) >= limit, premium=premium, flash=pop_flash())
+        at_limit=len(rows) >= limit, premium=premium, show_vip=show_vip,
+        flash=pop_flash())
 
 
 @app.route("/websites/create", methods=["POST"])
@@ -3324,6 +3729,11 @@ def upload_site(sitename):
     rec = get_site(sitename)
     if rec is None or rec.get("owner") != user["id"]:
         abort(404)
+    if _request_upload_too_big(user):
+        flash("That upload is too big — max %d MB on your plan "
+              "(VIP 3 gets 50 MB)." % (_upload_limit_bytes(user) // 1048576),
+              "err")
+        return redirect(url_for("websites"))
     upload = request.files.get("sitefile")
     if upload is None or not upload.filename:
         flash("Choose a .zip or .html file to upload.", "err")
@@ -3332,6 +3742,7 @@ def upload_site(sitename):
     if error:
         flash(error, "err")
         return redirect(url_for("websites"))
+    _snapshot_site(user["username"], sitename)
     _refresh_site_stats(sitename)
     log_activity(user["id"], "⬆ Uploaded files to site %s" % sitename)
     flash("Files for '%s' updated — your website is live." % sitename)
@@ -3363,8 +3774,12 @@ def _bot_or_404(bot_id):
 def edit_bot(bot_id):
     bot = _bot_or_404(bot_id)
     env = read_bot_env(bot_id)
-    extras = "\n".join("%s=%s" % (k, env[k]) for k in sorted(env)
+    # Values are never shown back — keys with a •••• mask; typing a new
+    # value replaces it, leaving the mask keeps the saved value.
+    extras = "\n".join("%s=••••" % k for k in sorted(env)
                        if k != "BOT_TOKEN")
+    owner = get_user(bot.get("owner"))
+    can_public = bool(owner) and tier_at_least(owner, "vip2")
     b = dict(bot)
     b["status"] = bot_status(bot)
     b["notes"] = bot.get("notes") or ""
@@ -3382,6 +3797,7 @@ def edit_bot(bot_id):
     else:
         back_url = url_for("dashboard")
     return render_template_string(BOT_EDIT_HTML, bot=b, extras=extras,
+                                  can_public=can_public,
                                   back_url=back_url, flash=pop_flash())
 
 
@@ -3403,6 +3819,13 @@ def bot_details(bot_id):
 @login_required
 def bot_replace(bot_id):
     bot = _bot_or_404(bot_id)
+    if not is_admin():
+        owner = get_user(bot.get("owner"))
+        if owner is not None and _request_upload_too_big(owner):
+            flash("That upload is too big — max %d MB on the owner's plan "
+                  "(VIP 3 gets 50 MB)."
+                  % (_upload_limit_bytes(owner) // 1048576), "err")
+            return redirect(url_for("edit_bot", bot_id=bot_id))
     upload = request.files.get("botfile")
     if upload is None or not upload.filename:
         flash("Choose a .py or .zip file first.", "err")
@@ -3459,6 +3882,7 @@ def bot_token(bot_id):
 def bot_env(bot_id):
     _bot_or_404(bot_id)
     raw = request.form.get("env") or ""
+    old_env = read_bot_env(bot_id)
     extras = {}
     bad = []
     for line in raw.splitlines():
@@ -3476,19 +3900,75 @@ def bot_env(bot_id):
         if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", k):
             bad.append(line)
             continue
+        if v == "••••":
+            # Mask left untouched — keep the stored value (if any).
+            if k in old_env:
+                extras[k] = old_env[k]
+            continue
         extras[k] = v
     if bad:
         flash("These lines were skipped (use KEY=value, one per line): %s"
               % ", ".join(bad[:3]), "err")
         return redirect(url_for("edit_bot", bot_id=bot_id))
-    env = read_bot_env(bot_id)
     new_env = {}
-    if env.get("BOT_TOKEN"):
-        new_env["BOT_TOKEN"] = env["BOT_TOKEN"]
+    if old_env.get("BOT_TOKEN"):
+        new_env["BOT_TOKEN"] = old_env["BOT_TOKEN"]
     new_env.update(extras)
     write_bot_env(bot_id, new_env)
     flash("Environment variables saved. Restart the bot to apply them.")
     return redirect(url_for("edit_bot", bot_id=bot_id))
+
+
+@app.route("/bot/<bot_id>/public", methods=["POST"])
+@login_required
+def bot_public_toggle(bot_id):
+    bot = _bot_or_404(bot_id)
+    owner = get_user(bot.get("owner"))
+    if not is_admin() and (owner is None
+                           or not tier_at_least(owner, "vip2")):
+        flash("🌐 Public status pages are a VIP 2 / VIP 3 perk.", "err")
+        return redirect(url_for("edit_bot", bot_id=bot_id))
+    action = (request.form.get("action") or "").strip()
+    if action == "on":
+        pid = bot.get("public_id") or secrets.token_hex(8)
+        update_bot(bot_id, status_public=True, public_id=pid)
+        flash("Public status page is ON — share the link from this page.")
+    else:
+        update_bot(bot_id, status_public=False)
+        flash("Public status page turned OFF.")
+    return redirect(url_for("edit_bot", bot_id=bot_id))
+
+
+@app.route("/status/b/<public_id>")
+def bot_public_status(public_id):
+    bot = None
+    for b in load_db()["bots"]:
+        if b.get("public_id") and b.get("public_id") == public_id \
+                and b.get("status_public"):
+            bot = b
+            break
+    if bot is None:
+        return render_template_string(
+            SITE_MSG_HTML, title="Status Page Not Found",
+            msg="This public status page does not exist or is turned off."), 404
+    status = bot_status(bot)
+    return render_template_string(
+        BOT_STATUS_HTML, name=bot["name"], status=status,
+        uptime=bot_uptime(bot),
+        checked=datetime.now().strftime("%d %b %Y, %H:%M"))
+
+
+BOT_STATUS_HTML = """<!doctype html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ name|e }} — Bot Status</title>""" + CSS + """</head><body>
+<main><div class="wrap center"><div class="card" style="text-align:center">
+<div style="font-size:40px">🤖</div>
+<h2 style="font-size:24px;margin-top:6px">{{ name|e }}</h2>
+<p><span class="badge {{ status }}" style="font-size:15px;padding:7px 18px">● {{ status|upper }}</span></p>
+<p class="muted" style="font-size:15.5px">Uptime (this run): <b style="color:#eee">{{ uptime }}</b></p>
+<p class="muted" style="font-size:13px;margin-bottom:0">Checked {{ checked }} · Hosted by <b style="color:#EFC65C">MR X BOT HOSTING</b></p>
+</div></div></main>
+</body></html>"""
 
 
 @app.route("/bot/<bot_id>/duplicate", methods=["POST"])
@@ -3633,7 +4113,11 @@ def admin_home():
         "premium_users": sum(1 for u in users if user_is_premium(u)),
         "disk": fmt_size(_dir_size(DATA_DIR)),
     }
-    return render_template_string(ADMIN_HOME_HTML, stats=stats, flash=pop_flash())
+    gifts = [{"giver": g.get("giver"), "receiver": g.get("receiver"),
+              "days": g.get("days"), "when": fmt_datetime(g.get("ts"))}
+             for g in load_gifts()["gifts"][-8:]][::-1]
+    return render_template_string(ADMIN_HOME_HTML, stats=stats, gifts=gifts,
+                                  flash=pop_flash())
 
 
 @app.route("/admin/users")
@@ -3646,7 +4130,10 @@ def admin_users():
     for u in load_users()["users"]:
         row = dict(u)
         row["plan"] = user_plan_name(u)
-        row["expiry"] = fmt_date(u.get("premium_until")) if user_is_premium(u) else "—"
+        row["plan_class"] = plan_badge_class(u)
+        row["is_paid"] = user_is_premium(u)
+        row["expiry"] = ("♾️ Lifetime" if user_is_lifetime(u) else
+                         fmt_date(u.get("premium_until")) if user_is_premium(u) else "—")
         row["bot_count"] = counts.get(u["id"], 0)
         row["joined"] = fmt_date(u.get("created"))
         row["last_login"] = (fmt_datetime(u.get("last_login"))
@@ -3710,6 +4197,8 @@ def admin_user_grant(user_id):
             if u["id"] == user_id:
                 base = max(int(time.time()), int(u.get("premium_until") or 0))
                 u["premium_until"] = base + days * 86400
+                if user_tier(u) == "free":
+                    u["tier"] = "premium"
                 flash("Granted %d days of Premium to @%s (until %s)."
                       % (days, u["username"], fmt_date(u["premium_until"])))
         save_users(data)
@@ -3745,6 +4234,11 @@ def admin_keys():
         row = dict(k)
         row["created"] = fmt_datetime(k.get("created"))
         row["used_at"] = fmt_datetime(k.get("used_at")) if k.get("used_at") else ""
+        kp = k.get("plan") or "premium"
+        row["plan_label"] = ("♾️ Lifetime" if k.get("lifetime")
+                             else TIER_LABELS.get(kp, "Premium"))
+        row["duration_label"] = ("no expiry" if k.get("lifetime")
+                                  else "%d days" % (k.get("duration_days") or 0))
         keys.append(row)
     new_keys = session.pop("new_keys", None)
     return render_template_string(ADMIN_KEYS_HTML, keys=keys,
@@ -3754,7 +4248,11 @@ def admin_keys():
 @app.route("/admin/keys/generate", methods=["POST"])
 @admin_required
 def admin_keys_generate():
+    plan = (request.form.get("plan") or "premium").strip().lower()
+    if plan not in ("premium", "vip1", "vip2", "vip3"):
+        plan = "premium"
     custom = (request.form.get("custom_days") or "").strip()
+    lifetime = False
     days = None
     if custom:
         try:
@@ -3762,23 +4260,32 @@ def admin_keys_generate():
         except ValueError:
             days = None
     if days is None:
-        try:
-            days = int(request.form.get("duration_days") or 30)
-        except ValueError:
-            days = 30
+        raw_dur = (request.form.get("duration_days") or "60").strip()
+        if raw_dur == "lifetime":
+            lifetime = True
+            days = 0
+        else:
+            try:
+                days = int(raw_dur)
+            except ValueError:
+                days = 60
     try:
         qty = int(request.form.get("quantity") or 1)
     except ValueError:
         qty = 1
-    if days < 1 or days > 3650:
+    if not lifetime and (days < 1 or days > 3650):
         flash("Duration must be between 1 and 3650 days.", "err")
         return redirect(url_for("admin_keys"))
     if qty < 1 or qty > 20:
         flash("Quantity must be between 1 and 20.", "err")
         return redirect(url_for("admin_keys"))
-    made = generate_keys(days, qty)
+    made = generate_keys(days, qty, plan=plan, lifetime=lifetime)
     session["new_keys"] = [k["code"] for k in made]
-    flash("%d key(s) generated for %d days of Premium." % (qty, days))
+    if lifetime:
+        flash("%d Lifetime Premium key(s) generated — no expiry." % qty)
+    else:
+        flash("%d key(s) generated for %d days of %s."
+              % (qty, days, TIER_LABELS[plan]))
     return redirect(url_for("admin_keys"))
 
 
@@ -3872,9 +4379,9 @@ def admin_settings():
             return max(lo, min(hi, v))
 
         s["whatsapp"] = wa or DEFAULT_SETTINGS["whatsapp"]
-        s["price_2"] = _int("price_2", s["price_2"], 0, 1000000)
-        s["price_7"] = _int("price_7", s["price_7"], 0, 1000000)
-        s["price_30"] = _int("price_30", s["price_30"], 0, 1000000)
+        s.pop("price_2", None)  # the old Rs. 50 plan no longer exists
+        s["price_7"] = _int("price_7", s.get("price_7", 150), 0, 1000000)
+        s["price_30"] = _int("price_30", s.get("price_30", 400), 0, 1000000)
         s["free_limit"] = _int("free_limit", s["free_limit"], 0, 1000)
         s["announcement"] = (request.form.get("announcement") or "").strip()[:300]
         s["maintenance"] = bool(request.form.get("maintenance"))
@@ -3899,7 +4406,9 @@ def admin_user_detail(user_id):
         abort(404)
     u = dict(user)
     u["plan"] = user_plan_name(user)
-    u["expiry"] = (fmt_date(user.get("premium_until"))
+    u["plan_class"] = plan_badge_class(user)
+    u["expiry"] = ("♾️ Lifetime" if user_is_lifetime(user) else
+                   fmt_date(user.get("premium_until"))
                    if user_is_premium(user) else "—")
     u["joined"] = fmt_datetime(user.get("created"))
     u["last_login_fmt"] = (fmt_datetime(user.get("last_login"))
@@ -4227,6 +4736,8 @@ def _maybe_scheduled_restart(bot, now):
 def _premium_expiry_sweep(now):
     """Notify premium users once when <24h of Premium remain."""
     for user in load_users()["users"]:
+        if user.get("lifetime"):
+            continue  # Lifetime never expires — never warn about it
         until = int(user.get("premium_until") or 0)
         if until - now > 0 and until - now <= 86400 \
                 and user.get("expiry_notified_for") != until:
@@ -4727,7 +5238,9 @@ TICKETS_HTML = """<!doctype html><html><head><meta charset="utf-8">
 TICKET_HTML = """<!doctype html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Ticket — MR X Bot Hosting</title>""" + CSS + V4_BADGE_CSS + """</head><body>
-""" + USER_HEADER + """
+{% if admin_mode %}<header><div class="logo">MR X — ADMIN</div>
+<nav><a class="ghost" href="{{ url_for('admin_home') }}">← Dashboard</a></nav></header>
+{% else %}""" + USER_HEADER + """{% endif %}
 <main><div class="wrap" style="max-width:820px">
 <p><a class="btn grey" href="{{ back_url }}">← All Tickets</a></p>
 {% if flash %}<div class="{{ 'okmsg' if flash.kind == 'ok' else 'err' }}">{{ flash.msg }}</div>{% endif %}
@@ -4965,7 +5478,7 @@ when you sell a key, so your revenue stays tracked.</p>
   <label>Amount (Rs.)</label>
   <input type="number" name="amount" min="1" max="10000000" required>
   <label>Plan sold</label>
-  <input type="text" name="plan" placeholder="e.g. Premium 30 Days" required>
+  <input type="text" name="plan" placeholder="e.g. Premium 60 Days" required>
   <label>Date (leave empty for today)</label>
   <input type="text" name="date" placeholder="YYYY-MM-DD" pattern="[0-9]{4}-[0-9]{2}-[0-9]{2}">
   <label>Note (optional — e.g. JazzCash TID)</label>
@@ -5011,8 +5524,8 @@ ADMIN_TICKETS_HTML = """<!doctype html><html><head><meta charset="utf-8">
 <tr><th>Subject</th><th>User</th><th>Status</th><th>Updated</th><th></th></tr>
 {% for t in tickets %}
 <tr>
-  <td><b>{{ t.subject|e }}</b></td>
-  <td>@{{ t.username|e }}</td>
+  <td><b>{{ t.subject|e }}</b>{% if t.vip3 %} <span class="tbadge tb-vip3">👑 VIP 3 · PRIORITY</span>{% endif %}</td>
+  <td>@{{ t.username|e }} {{ t.badge|safe }}</td>
   <td><span class="badge t{{ t.status }}">{{ t.status }}</span></td>
   <td class="muted">{{ t.updated }}</td>
   <td><a class="btn grey" href="{{ url_for('admin_ticket_view', ticket_id=t.id) }}">Open</a></td>
@@ -5416,9 +5929,17 @@ def ticket_close(ticket_id):
 @app.route("/admin/tickets")
 @admin_required
 def admin_tickets():
-    rows = [_ticket_view_model(t) for t in load_tickets()["tickets"]]
-    rows.sort(key=lambda r: (r["status"] == "closed", r.get("updated") or ""),
-              reverse=False)
+    users_by_id = {u["id"]: u for u in load_users()["users"]}
+    rows = []
+    for t in load_tickets()["tickets"]:
+        r = _ticket_view_model(t)
+        owner = users_by_id.get(t.get("user_id"))
+        r["tier"] = user_tier(owner) if owner else "free"
+        r["badge"] = tier_badge_html(r["tier"])
+        r["vip3"] = 1 if r["tier"] == "vip3" else 0
+        rows.append(r)
+    # Priority: status group first, then VIP 3 tickets, then most recent.
+    rows.sort(key=lambda r: 0 if r["vip3"] else 1)
     rows.sort(key=lambda r: r.get("updated") or "", reverse=True)
     rows.sort(key=lambda r: 0 if r["status"] == "open" else
               (1 if r["status"] == "ans" else 2))
@@ -5434,6 +5955,7 @@ def admin_ticket_view(ticket_id):
         TICKET_HTML, t=t, back_url=url_for("admin_tickets"),
         reply_url=url_for("admin_ticket_reply", ticket_id=ticket_id),
         close_url=url_for("ticket_close", ticket_id=ticket_id),
+        admin_mode=True,
         flash=pop_flash())
 
 
@@ -5516,6 +6038,124 @@ def backup_my_bots():
     return send_file(buf, as_attachment=True,
                      download_name="mrx-my-bots-backup.zip",
                      mimetype="application/zip")
+
+
+ACCENTS = {
+    "gold": None,  # the default theme — no override needed
+    "blue": {"a1": "#7CC4FF", "a2": "#2563EB", "ink": "#081A33",
+             "soft": "rgba(77,163,255,.10)", "line": "rgba(77,163,255,.45)",
+             "link": "#8FCBFF"},
+    "green": {"a1": "#6EE7A7", "a2": "#059669", "ink": "#06251B",
+              "soft": "rgba(52,211,153,.10)", "line": "rgba(52,211,153,.45)",
+              "link": "#6EE7A7"},
+    "violet": {"a1": "#C4B5FD", "a2": "#7C3AED", "ink": "#1D0B38",
+               "soft": "rgba(167,139,250,.10)", "line": "rgba(167,139,250,.45)",
+               "link": "#C4B5FD"},
+    "pink": {"a1": "#F9A8D4", "a2": "#DB2777", "ink": "#33091F",
+             "soft": "rgba(244,114,182,.10)", "line": "rgba(244,114,182,.45)",
+             "link": "#F9A8D4"},
+}
+
+
+@app.route("/export/full")
+@user_required
+def export_full():
+    user = current_user()
+    if not tier_at_least(user, "vip2"):
+        flash("📦 Full account export is a VIP 2 / VIP 3 perk.", "err")
+        return redirect(url_for("profile"))
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for bot in user_bots(user["id"]):
+            bdir = bot_dir(bot["id"])
+            for dirpath, dirnames, filenames in os.walk(bdir):
+                dirnames[:] = [d for d in dirnames if d != "__pycache__"]
+                for fn in filenames:
+                    if fn == "config.env":
+                        continue  # tokens are never included in downloads
+                    full = os.path.join(dirpath, fn)
+                    z.write(full, os.path.join(
+                        "bots", bot["id"], os.path.relpath(full, bdir)))
+        for rec in user_sites(user["id"]):
+            sdir = site_dir(user["username"], rec["name"])
+            if not os.path.isdir(sdir):
+                continue
+            for dirpath, dirnames, filenames in os.walk(sdir):
+                for fn in filenames:
+                    full = os.path.join(dirpath, fn)
+                    z.write(full, os.path.join(
+                        "sites", rec["name"], os.path.relpath(full, sdir)))
+        activity = _load_json(ACTIVITY_FILE, {}).get(user["id"], [])
+        z.writestr("activity.json", json.dumps(activity, indent=2))
+        z.writestr("manifest.json", json.dumps(
+            {"user": user["username"], "plan": user_plan_name(user),
+             "exported": int(time.time())}, indent=2))
+    buf.seek(0)
+    log_activity(user["id"], "📦 Downloaded a full account export")
+    return send_file(buf, as_attachment=True,
+                     download_name="mrx-full-export.zip",
+                     mimetype="application/zip")
+
+
+@app.route("/profile/accent", methods=["POST"])
+@user_required
+def profile_accent():
+    user = current_user()
+    if not tier_at_least(user, "vip2"):
+        flash("🎨 Accent choice is a VIP 2 / VIP 3 perk.", "err")
+        return redirect(url_for("profile"))
+    accent = (request.form.get("accent") or "gold").strip().lower()
+    if accent not in ACCENTS:
+        flash("Unknown accent colour.", "err")
+        return redirect(url_for("profile"))
+    with _store_lock:
+        users = load_users()
+        for u in users["users"]:
+            if u["id"] == user["id"]:
+                u["accent"] = accent
+        save_users(users)
+    flash("🎨 Panel accent set to %s." % accent.capitalize())
+    return redirect(url_for("profile"))
+
+
+@app.after_request
+def _apply_user_accent(resp):
+    """Inject the logged-in VIP 2+ user's accent override into panel pages.
+
+    Never touches hosted sites (/s/...), editor previews, downloads or
+    non-HTML responses."""
+    try:
+        if getattr(resp, "direct_passthrough", False):
+            return resp
+        ctype = resp.content_type or ""
+        if "text/html" not in ctype:
+            return resp
+        path = request.path or ""
+        if path.startswith("/s/") or "/preview" in path:
+            return resp
+        uid = session.get("user_id")
+        if not uid:
+            return resp
+        user = get_user(uid)
+        spec = ACCENTS.get((user or {}).get("accent") or "gold")
+        if not spec:
+            return resp
+        data = resp.get_data(as_text=True)
+        if "</head>" not in data:
+            return resp
+        style = (
+            "<style>:root{--gold:%(a1)s;--gold2:%(a2)s;--gold-ink:%(ink)s;"
+            "--gold-soft:%(soft)s;--gold-line:%(line)s}"
+            "a{color:%(link)s}"
+            "button:not(.grey):not(.red),.btn:not(.grey),.plan-premium,"
+            ".prem-badge{background:linear-gradient(135deg,%(a1)s,%(a2)s)"
+            "!important;color:%(ink)s!important}"
+            ".pbar>div{background:linear-gradient(90deg,%(a2)s,%(a1)s)"
+            "!important}</style>") % spec
+        resp.set_data(data.replace("</head>", style + "</head>", 1))
+    except Exception:
+        pass
+    return resp
 
 
 @app.route("/admin/backup")
@@ -5892,7 +6532,7 @@ LOCKED_HTML = """<!doctype html><html><head><meta charset="utf-8">
   all 20 pro features — including this one.</p>
   <p style="margin:22px 0 6px"><a class="btn" style="padding:13px 30px;font-size:15.5px"
      href="{{ url_for('dashboard') }}">💎 See Premium Plans</a></p>
-  <p class="muted">Keys from Rs. {{ settings.price_2 }} · activate instantly with a key</p>
+  <p class="muted">Keys from Rs. {{ settings.price_7 }} · activate instantly with a key</p>
 </div>
 </div></main>
 """ + FOOTER + """</body></html>"""
@@ -6240,9 +6880,39 @@ def site_api_delete(sitename):
 @premium_required
 def site_api_deploy(sitename):
     user, rec = _site_owned_or_404(sitename)
+    _snapshot_site(user["username"], sitename)
     _refresh_site_stats(sitename)
     log_activity(user["id"], "🚀 Deployed website %s" % sitename)
     return jsonify({"ok": True, "url": "/s/%s/" % sitename})
+
+
+@app.route("/websites/<sitename>/versions/<vid>/rollback", methods=["POST"])
+@user_required
+@premium_required
+def site_rollback(sitename, vid):
+    user = current_user()
+    rec = get_site(sitename)
+    if rec is None or rec.get("owner") != user["id"]:
+        abort(404)
+    if not tier_at_least(user, "vip2"):
+        flash("🕘 Version history & rollback are VIP 2 / VIP 3 perks.", "err")
+        return redirect(url_for("websites"))
+    vroot = _site_versions_root(user["username"], sitename)
+    src = os.path.join(vroot, vid)
+    if os.path.basename(vid) != vid or not os.path.isdir(src):
+        abort(404)
+    dest = site_dir(user["username"], sitename)
+    staging = dest + ".rollback-tmp"
+    shutil.rmtree(staging, ignore_errors=True)
+    shutil.copytree(src, staging)
+    _snapshot_site(user["username"], sitename)  # keep current as a version
+    shutil.rmtree(dest, ignore_errors=True)
+    os.rename(staging, dest)
+    _refresh_site_stats(sitename)
+    log_activity(user["id"], "↩ Rolled back site %s to a previous version"
+                 % sitename)
+    flash("'%s' rolled back to the selected version." % sitename)
+    return redirect(url_for("websites"))
 
 
 @app.route("/websites/<sitename>/preview/", defaults={"rest": ""})
@@ -6398,6 +7068,34 @@ SITE_TEMPLATES = {
             "<div class='card'><h3>Biryani</h3><p>With raita and salad.</p><p class='price'>Rs. 300</p></div></div>"
             "<footer>Made with MR X Hosting</footer>"),
     },
+    "agency": {
+        "name": "Agency", "icon": "🏢", "vip": True,
+        "desc": "VIP exclusive: a polished agency / services page with pricing plans.",
+        "html": _tpl_page("Agency", "#0ea5e9",
+            "<header><b>PIXEL AGENCY</b><nav><a href='#'>Services</a><a href='#'>Plans</a>"
+            "<a href='#'>Contact</a></nav></header>"
+            "<section class='hero'><h1>We Build Brands That Sell 🏢</h1>"
+            "<p>Design, websites and marketing for businesses that want to grow. Tell us about your project — first call is free.</p>"
+            "<a class='btn' href='#'>Book a Free Call</a></section>"
+            "<div class='grid'><div class='card'><h3>🎨 Branding</h3><p>Logo, colours and a full brand kit.</p><p class='price'>from Rs. 15,000</p></div>"
+            "<div class='card'><h3>💻 Websites</h3><p>Fast, mobile-first websites that convert.</p><p class='price'>from Rs. 25,000</p></div>"
+            "<div class='card'><h3>📣 Marketing</h3><p>Social media ads that bring real customers.</p><p class='price'>from Rs. 20,000/mo</p></div></div>"
+            "<footer>Made with MR X Hosting</footer>"),
+    },
+    "store": {
+        "name": "Store", "icon": "🏪", "vip": True,
+        "desc": "VIP exclusive: a richer storefront with categories and featured products.",
+        "html": _tpl_page("Store", "#f59e0b",
+            "<header><b>SUPER STORE</b><nav><a href='#'>Categories</a><a href='#'>Featured</a>"
+            "<a href='#'>Contact</a></nav></header>"
+            "<section class='hero'><h1>Everything You Need, One Store 🏪</h1>"
+            "<p>Cash on delivery all over Pakistan. Order on WhatsApp — edit this text in the editor.</p>"
+            "<a class='btn' href='#'>Start Shopping</a></section>"
+            "<div class='grid'><div class='card'><h3>⭐ Featured Deal</h3><p>Our best-selling product of the week.</p><p class='price'>Rs. 1,999</p></div>"
+            "<div class='card'><h3>🔥 Hot Category</h3><p>The category everyone is buying right now.</p><p class='price'>from Rs. 499</p></div>"
+            "<div class='card'><h3>🆕 New Arrivals</h3><p>Fresh stock, added this week.</p><p class='price'>from Rs. 899</p></div></div>"
+            "<footer>Made with MR X Hosting</footer>"),
+    },
 }
 
 SITE_TEMPLATES_HTML = """<!doctype html><html><head><meta charset="utf-8">
@@ -6414,13 +7112,18 @@ template. Then open it in the <b style="color:#eee">Code Editor</b> and make it 
 <div class="tpl-card">
   <div class="tpl-head">{{ t.icon }}</div>
   <div class="tpl-body">
-    <h3>{{ t.name }}</h3>
+    <h3>{{ t.name }}{% if t.vip %} <span class="tbadge tb-vip2">VIP 2+</span>{% endif %}</h3>
     <p class="muted">{{ t.desc }}</p>
+    {% if t.vip and not can_vip2 %}
+    <p style="text-align:center;font-size:15px;margin:14px 0 4px">🔒 <b style="color:#eee">VIP 2 or VIP 3 only</b></p>
+    <p class="muted" style="text-align:center;margin:0">This exclusive template unlocks with a VIP 2 / VIP 3 key.</p>
+    {% else %}
     <form method="post" action="{{ url_for('site_template_create', key=key) }}">
       <label>New site name</label>
       <input type="text" name="sitename" placeholder="e.g. my-shop" maxlength="30" required>
       <button type="submit" style="width:100%">Create from Template</button>
     </form>
+    {% endif %}
   </div>
 </div>
 {% endfor %}
@@ -6433,9 +7136,10 @@ template. Then open it in the <b style="color:#eee">Code Editor</b> and make it 
 @user_required
 @premium_required
 def site_templates_page():
-    return render_template_string(SITE_TEMPLATES_HTML,
-                                  templates=SITE_TEMPLATES,
-                                  user=current_user(), flash=pop_flash())
+    user = current_user()
+    return render_template_string(
+        SITE_TEMPLATES_HTML, templates=SITE_TEMPLATES, user=user,
+        can_vip2=tier_at_least(user, "vip2"), flash=pop_flash())
 
 
 @app.route("/websites/templates/<key>/create", methods=["POST"])
@@ -6446,6 +7150,10 @@ def site_template_create(key):
     if tpl is None:
         abort(404)
     user = current_user()
+    if tpl.get("vip") and not tier_at_least(user, "vip2"):
+        flash("🔒 The '%s' template is exclusive to VIP 2 and VIP 3."
+              % tpl["name"], "err")
+        return redirect(url_for("site_templates_page"))
     name = (request.form.get("sitename") or "").strip().lower()
     if not valid_site_name(name):
         flash("Site name must be 3–30 characters: lowercase letters, numbers "
@@ -6495,8 +7203,8 @@ Premium.</p></details>
 live preview and one-click deploy, website templates, bot code editing, live
 console, backups, cloning and every other pro feature in the panel.</p></details>
 <details><summary>How do I get a Premium key?</summary>
-<p>On the Dashboard, pick a plan (2 days Rs. {{ settings.price_2 }} · 7 days
-Rs. {{ settings.price_7 }} · 30 days Rs. {{ settings.price_30 }}) and tap
+<p>On the Dashboard, pick a plan (15 days Rs. {{ settings.price_7 }} · 60 days
+Rs. {{ settings.price_30 }} · or Lifetime — price on WhatsApp) and tap
 <b>Get a Key</b> — you will be taken to our WhatsApp. After payment you get a
 key; open <b>Redeem Key</b> and enter it. Premium activates instantly.</p></details>
 <details><summary>How does website hosting work?</summary>
@@ -6524,6 +7232,366 @@ the menu — we reply there.</p></details>
 def help_page():
     return render_template_string(HELP_HTML, user=current_user())
 
+
+
+# --------------------------------------------------------------------------
+# Community chat — one shared room for every logged-in user
+# --------------------------------------------------------------------------
+COMMUNITY_FILE = os.path.join(DATA_DIR, "community.json")
+CHAT_MAX_STORED = 300     # messages kept in the store
+CHAT_SHOW = 100           # messages shown in the room
+CHAT_FLOOD_SECONDS = 2    # minimum gap between one user's messages
+
+# Abusive words are REJECTED from the community chat (English profanity +
+# common Roman Urdu/Hindi gali). Everything else is allowed.
+_PROFANITY_WORDS = {
+    "fuck", "fucking", "fucker", "fuckers", "motherfucker", "shit",
+    "bullshit", "bitch", "bitches", "asshole", "assholes", "bastard",
+    "bastards", "dickhead", "pussy", "whore", "slut", "cunt", "nigger",
+    "nigga", "bhenchod", "behnchod", "bhainchod", "benchod", "madarchod",
+    "maderchod", "chutiya", "chutiye", "chutya", "bhosdike", "bhosdi",
+    "bhosda", "randi", "harami", "haramzada", "haramzadi", "gandu",
+    "gaand", "lund", "loda", "chudai", "chodna", "kutiya", "kuttiya",
+    "kutta", "kutte", "kutto", "kutti", "kutton", "kuttay",
+}
+_PROFANITY_ROOTS = ("chod", "chutiy", "bhosd", "madarchod", "bhenchod",
+                    "behenchod", "randi", "haramzad", "kutt")
+
+
+def _contains_profanity(text):
+    t = (text or "").lower()
+    for a, b in (("0", "o"), ("1", "i"), ("3", "e"), ("4", "a"),
+                 ("5", "s"), ("7", "t"), ("@", "a"), ("$", "s")):
+        t = t.replace(a, b)
+    tokens = re.split(r"[^a-z]+", t)
+    squashed = "".join(tokens)
+    for tok in tokens:
+        if tok in _PROFANITY_WORDS:
+            return True
+        for root in _PROFANITY_ROOTS:
+            if root in tok:
+                return True
+    for root in _PROFANITY_ROOTS:
+        if root in squashed:
+            return True
+    return False
+
+
+def load_community():
+    data = _load_json(COMMUNITY_FILE, {"messages": [], "pinned": None})
+    if not isinstance(data, dict):
+        data = {"messages": [], "pinned": None}
+    data.setdefault("messages", [])
+    data.setdefault("pinned", None)
+    return data
+
+
+def save_community(data):
+    data["messages"] = data.get("messages", [])[-CHAT_MAX_STORED:]
+    _save_json(COMMUNITY_FILE, data)
+
+
+def _chat_public_msg(m, me_id):
+    return {
+        "id": m.get("id"),
+        "username": m.get("username"),
+        "tier": m.get("tier") or "free",
+        "text": m.get("text") or "",
+        "when": datetime.fromtimestamp(int(m.get("ts") or 0)).strftime("%H:%M"),
+        "mine": bool(me_id) and m.get("user_id") == me_id,
+    }
+
+
+_chat_last_sent = {}
+
+
+@app.route("/community")
+@user_required
+def community():
+    user = current_user()
+    return render_template_string(
+        CHAT_HTML, user=user, tier=user_tier(user),
+        msg_limit=1000 if tier_at_least(user, "vip2") else 500,
+        can_pin=user_tier(user) == "vip3", flash=pop_flash())
+
+
+@app.route("/community/api/messages")
+@user_required
+def community_messages():
+    user = current_user()
+    data = load_community()
+    msgs = [_chat_public_msg(m, user["id"])
+            for m in data["messages"][-CHAT_SHOW:]]
+    pinned = None
+    if data.get("pinned"):
+        pinned = _chat_public_msg(data["pinned"], user["id"])
+    return jsonify({"messages": msgs, "pinned": pinned,
+                    "me": user["id"], "tier": user_tier(user)})
+
+
+@app.route("/community/api/send", methods=["POST"])
+@user_required
+def community_send():
+    user = current_user()
+    text = (request.form.get("text") or "").strip()
+    limit = 1000 if tier_at_least(user, "vip2") else 500
+    if not text:
+        return jsonify({"error": "Message is empty."}), 400
+    if len(text) > limit:
+        return jsonify({"error": "Message too long — max %d characters "
+                                 "on your plan." % limit}), 400
+    if _contains_profanity(text):
+        return jsonify({"error": "🚫 Gali (abusive words) are blocked in "
+                                 "the Community Chat. Please rephrase."}), 400
+    now = time.time()
+    last = _chat_last_sent.get(user["id"], 0)
+    with _store_lock:
+        data = load_community()
+        for m in reversed(data["messages"]):
+            if m.get("user_id") == user["id"]:
+                last = max(last, float(m.get("ts") or 0))
+                break
+        if now - last < CHAT_FLOOD_SECONDS:
+            return jsonify({"error": "⏳ Too fast — wait a moment between "
+                                     "messages."}), 429
+        msg = {"id": secrets.token_hex(6), "user_id": user["id"],
+               "username": user["username"], "tier": user_tier(user),
+               "text": text, "ts": int(now)}
+        data["messages"].append(msg)
+        save_community(data)
+    _chat_last_sent[user["id"]] = now
+    return jsonify({"ok": True, "msg": _chat_public_msg(msg, user["id"])})
+
+
+@app.route("/community/api/pin", methods=["POST"])
+@user_required
+def community_pin():
+    user = current_user()
+    if user_tier(user) != "vip3":
+        return jsonify({"error": "📌 Pinning messages is a VIP 3 perk."}), 403
+    msg_id = (request.form.get("msg_id") or "").strip()
+    with _store_lock:
+        data = load_community()
+        if msg_id in ("", "none"):
+            if data.get("pinned") and \
+                    data["pinned"].get("user_id") == user["id"]:
+                data["pinned"] = None
+                save_community(data)
+            return jsonify({"ok": True, "pinned": None})
+        target = None
+        for m in data["messages"]:
+            if m.get("id") == msg_id:
+                target = m
+                break
+        if target is None:
+            return jsonify({"error": "Message not found."}), 404
+        if target.get("user_id") != user["id"]:
+            return jsonify({"error": "You can only pin your own message."}), 403
+        data["pinned"] = dict(target)
+        save_community(data)
+    return jsonify({"ok": True,
+                    "pinned": _chat_public_msg(target, user["id"])})
+
+
+@app.route("/admin/community")
+@admin_required
+def admin_community():
+    data = load_community()
+    rows = []
+    for m in reversed(data["messages"][-200:]):
+        r = dict(m)
+        r["when"] = fmt_datetime(m.get("ts"))
+        r["badge"] = tier_badge_html(m.get("tier") or "free")
+        rows.append(r)
+    return render_template_string(
+        ADMIN_CHAT_HTML, messages=rows, pinned=data.get("pinned"),
+        flash=pop_flash())
+
+
+@app.route("/admin/community/delete/<msg_id>", methods=["POST"])
+@admin_required
+def admin_community_delete(msg_id):
+    with _store_lock:
+        data = load_community()
+        data["messages"] = [m for m in data["messages"]
+                            if m.get("id") != msg_id]
+        if data.get("pinned") and data["pinned"].get("id") == msg_id:
+            data["pinned"] = None
+        save_community(data)
+    flash("Message deleted.")
+    return redirect(url_for("admin_community"))
+
+
+@app.route("/admin/community/clear", methods=["POST"])
+@admin_required
+def admin_community_clear():
+    with _store_lock:
+        save_community({"messages": [], "pinned": None})
+    flash("Community chat cleared.")
+    return redirect(url_for("admin_community"))
+
+
+CHAT_CSS = """
+<style>
+  .chat-box { display:flex; flex-direction:column; gap:10px; }
+  .chat-msgs { display:flex; flex-direction:column; gap:10px; max-height:62vh;
+               overflow-y:auto; padding:4px 2px; }
+  .cmsg { background:rgba(255,255,255,.035); border:1px solid var(--border);
+          border-radius:12px; padding:10px 14px; max-width:88%; align-self:flex-start; }
+  .cmsg.mine { align-self:flex-end; background:rgba(242,179,61,.08);
+               border-color:rgba(242,179,61,.35); }
+  .cmsg.vip3 { border-color:rgba(255,201,60,.8);
+               box-shadow:0 0 14px rgba(255,190,40,.35), inset 0 0 18px rgba(255,190,40,.06); }
+  .cmsg .chead { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:3px; }
+  .cmsg .cuser { font-weight:700; color:#fff; overflow-wrap:anywhere; }
+  .cmsg .ctime { color:var(--muted); font-size:12px; }
+  .cmsg .ctext { font-size:15.5px; line-height:1.5; white-space:pre-wrap; overflow-wrap:anywhere; }
+  .cmsg .cpin { margin-left:auto; background:none; border:none; box-shadow:none;
+                color:var(--muted); cursor:pointer; font-size:14px; padding:2px 6px; min-height:0; }
+  .cmsg .cpin:hover { color:var(--gold); filter:none; transform:none; }
+  .pin-box { border:1.5px solid rgba(255,201,60,.75); background:rgba(242,179,61,.09);
+             border-radius:12px; padding:12px 16px; margin-bottom:14px;
+             box-shadow:0 0 16px rgba(255,190,40,.22); }
+  .chat-form { display:flex; gap:10px; flex-wrap:wrap; }
+  .chat-form input { flex:1; min-width:170px; margin:0; }
+  .chat-err { display:none; }
+</style>
+"""
+
+CHAT_HTML = """<!doctype html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Community — MR X Bot Hosting</title>""" + CSS + CHAT_CSS + """</head><body>
+""" + USER_HEADER + """
+<main><div class="wrap" style="max-width:820px">
+{% if flash %}<div class="{{ 'okmsg' if flash.kind == 'ok' else 'err' }}">{{ flash.msg }}</div>{% endif %}
+<div class="card">
+<h2>💬 Community Chat</h2>
+<p class="muted" style="margin-top:0">One room for every MR X user. Be helpful, ask questions,
+share tips. <b style="color:#eee">Gali (abusive words) are blocked automatically.</b>
+{% if can_pin %}As VIP 3 you can 📌 pin one of your own messages.{% endif %}</p>
+<div id="pinarea"></div>
+<div class="chat-box">
+  <div class="chat-msgs" id="chatmsgs"><p class="muted">Loading messages…</p></div>
+  <div class="err chat-err" id="chaterr"></div>
+  <form class="chat-form" id="chatform">
+    <input type="text" id="chatinput" maxlength="{{ msg_limit }}"
+           placeholder="Type a message… (max {{ msg_limit }} chars)" autocomplete="off">
+    <button type="submit">Send ▸</button>
+  </form>
+  <div class="muted" style="font-size:12.5px"><span id="chatcount">0</span>/{{ msg_limit }} characters · refreshes automatically</div>
+</div>
+</div>
+</div></main>
+""" + FOOTER + """
+<script>
+(function(){
+  var box = document.getElementById('chatmsgs');
+  var pinarea = document.getElementById('pinarea');
+  var form = document.getElementById('chatform');
+  var input = document.getElementById('chatinput');
+  var err = document.getElementById('chaterr');
+  var count = document.getElementById('chatcount');
+  var CAN_PIN = {{ 'true' if can_pin else 'false' }};
+  function esc(s){ var d = document.createElement('div'); d.textContent = s == null ? '' : s; return d.innerHTML; }
+  function badge(tier){
+    var labels = {free:'FREE', premium:'PRO', vip1:'VIP 1', vip2:'VIP 2', vip3:'VIP 3'};
+    return '<span class="tbadge tb-' + tier + '">' + (labels[tier] || 'FREE') + '</span>';
+  }
+  function nameCls(tier){ return tier === 'vip3' ? 'nm-vip3' : (tier === 'vip2' ? 'nm-vip2' : ''); }
+  function msgHtml(m){
+    var h = '<div class="cmsg' + (m.mine ? ' mine' : '') + (m.tier === 'vip3' ? ' vip3' : '') + '">';
+    h += '<div class="chead"><span class="cuser ' + nameCls(m.tier) + '">' + esc(m.username) + '</span>'
+       + badge(m.tier)
+       + '<span class="ctime">' + esc(m.when) + '</span>';
+    if (CAN_PIN && m.mine) h += '<button type="button" class="cpin" data-pin="' + m.id + '" title="Pin this message">📌 Pin</button>';
+    h += '</div><div class="ctext">' + esc(m.text) + '</div></div>';
+    return h;
+  }
+  function render(data){
+    if (data.pinned) {
+      pinarea.innerHTML = '<div class="pin-box"><div class="chead" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">'
+        + '<span>📌</span><span class="cuser ' + nameCls(data.pinned.tier) + '">' + esc(data.pinned.username) + '</span>'
+        + badge(data.pinned.tier) + '<span class="ctime">' + esc(data.pinned.when) + '</span>'
+        + (CAN_PIN && data.pinned.mine ? '<button type="button" class="cpin" data-pin="none" style="margin-left:auto;background:none;border:none;color:var(--muted);cursor:pointer">Unpin</button>' : '')
+        + '</div><div style="font-size:15.5px;white-space:pre-wrap;overflow-wrap:anywhere">' + esc(data.pinned.text) + '</div></div>';
+    } else { pinarea.innerHTML = ''; }
+    var nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 140;
+    if (!data.messages.length) { box.innerHTML = '<p class="muted">No messages yet — say salaam and start the conversation!</p>'; }
+    else { box.innerHTML = data.messages.map(msgHtml).join(''); }
+    if (nearBottom) box.scrollTop = box.scrollHeight;
+    box.querySelectorAll('[data-pin]').forEach(function(b){
+      b.addEventListener('click', function(){ pin(b.getAttribute('data-pin')); });
+    });
+    pinarea.querySelectorAll('[data-pin]').forEach(function(b){
+      b.addEventListener('click', function(){ pin(b.getAttribute('data-pin')); });
+    });
+  }
+  function load(){
+    fetch('{{ url_for("community_messages") }}', {headers:{'X-Requested-With':'fetch'}})
+      .then(function(r){ return r.json(); }).then(render).catch(function(){});
+  }
+  function showErr(t){ err.textContent = t; err.style.display = 'block';
+    setTimeout(function(){ err.style.display = 'none'; }, 5000); }
+  function pin(id){
+    var body = new URLSearchParams(); body.set('msg_id', id);
+    fetch('{{ url_for("community_pin") }}', {method:'POST', body:body})
+      .then(function(r){ return r.json(); }).then(function(d){
+        if (d.error) showErr(d.error); load();
+      }).catch(function(){});
+  }
+  form.addEventListener('submit', function(e){
+    e.preventDefault();
+    var text = input.value.trim();
+    if (!text) return;
+    var body = new URLSearchParams(); body.set('text', text);
+    fetch('{{ url_for("community_send") }}', {method:'POST', body:body})
+      .then(function(r){ return r.json().then(function(d){ return {status:r.status, d:d}; }); })
+      .then(function(res){
+        if (res.d.error) { showErr(res.d.error); return; }
+        input.value = ''; count.textContent = '0'; load();
+        setTimeout(function(){ box.scrollTop = box.scrollHeight; }, 60);
+      }).catch(function(){ showErr('Could not send — check your connection.'); });
+  });
+  input.addEventListener('input', function(){ count.textContent = input.value.length; });
+  load();
+  setInterval(load, 5000);
+})();
+</script>
+</body></html>"""
+
+ADMIN_CHAT_HTML = """<!doctype html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Admin Community — MR X Bot Hosting</title>""" + CSS + CHAT_CSS + """</head><body>
+""" + ADMIN_NAV + """
+<main><div class="wrap" style="max-width:820px">
+<h2 style="font-size:26px">💬 Community Chat — Admin</h2>
+{% if flash %}<div class="{{ 'okmsg' if flash.kind == 'ok' else 'err' }}">{{ flash.msg }}</div>{% endif %}
+<div class="card">
+<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between">
+  <b>{{ messages|length }} recent message(s)</b>
+  <form class="inline" method="post" action="{{ url_for('admin_community_clear') }}"
+        onsubmit="return confirm('Clear the ENTIRE community chat?')">
+    <button class="red" type="submit">🧹 Clear Chat</button></form>
+</div>
+{% if pinned %}<p class="muted" style="margin-bottom:0">📌 Pinned now: <b style="color:#eee">{{ pinned.text|e }}</b> — @{{ pinned.username|e }}</p>{% endif %}
+</div>
+{% for m in messages %}
+<div class="card" style="padding:14px 18px;margin-bottom:12px">
+  <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+    <b style="color:#fff">{{ m.username|e }}</b> {{ m.badge|safe }}
+    <span class="muted">{{ m.when }}</span>
+    <span style="flex:1"></span>
+    <form class="inline" method="post" action="{{ url_for('admin_community_delete', msg_id=m.id) }}"
+          onsubmit="return confirm('Delete this message?')">
+      <button class="red" type="submit" style="min-height:38px;padding:6px 12px">Delete</button></form>
+  </div>
+  <div style="font-size:15.5px;white-space:pre-wrap;overflow-wrap:anywhere;margin-top:6px">{{ m.text|e }}</div>
+</div>
+{% else %}
+<div class="card"><p class="muted" style="margin:0">No messages yet.</p></div>
+{% endfor %}
+</div></main>
+""" + FOOTER + """</body></html>"""
 
 
 # --------------------------------------------------------------------------
