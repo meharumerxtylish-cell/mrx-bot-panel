@@ -1101,220 +1101,307 @@ def premium_required(view):
 # --------------------------------------------------------------------------
 # HTML (v6 theme: deep slate, violet-indigo accent)
 # --------------------------------------------------------------------------
-CSS = """<!-- MRX_PANEL_V6 -->
+CSS = """<!-- MRX_PANEL_V6 MRX_PANEL_V61 -->
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
+  :root {
+    --bg:#0B1220; --panel1:#121E33; --panel2:#0D1728; --border:#21304E;
+    --ink:#EAF0FA; --head:#FFFFFF; --muted:#93A5C4;
+    --gold:#F2B33D; --gold2:#E8930C; --gold-ink:#241A02;
+    --gold-soft:rgba(242,179,61,.10); --gold-line:rgba(242,179,61,.45);
+  }
   * { box-sizing: border-box; }
-  html { font-size:16.5px; }
-  body { margin:0; font-family:'Inter','Segoe UI', Arial, sans-serif; color:#e6ebf4;
-         background-color:#0b0f17;
+  html { font-size:16px; }
+  body { margin:0; font-family:'Inter','Segoe UI', Arial, sans-serif; color:var(--ink);
+         background-color:var(--bg);
          background-image:
-           radial-gradient(900px 480px at 50% -140px, rgba(124,92,255,.16), transparent),
-           radial-gradient(700px 400px at 92% 110%, rgba(79,70,229,.10), transparent);
+           radial-gradient(900px 480px at 50% -140px, rgba(242,179,61,.07), transparent),
+           radial-gradient(760px 420px at 92% 110%, rgba(37,64,120,.20), transparent);
          background-attachment:fixed;
          min-height:100vh; display:flex; flex-direction:column; }
-  ::selection { background:rgba(124,92,255,.85); color:#fff; }
-  main { flex:1; width:100%; }
-  a { color:#a78bfa; }
-  header { background:rgba(11,15,23,.94); backdrop-filter:blur(10px);
-           border-bottom:1px solid #26314d; padding:13px 26px;
-           display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;
+  ::selection { background:rgba(242,179,61,.85); color:var(--gold-ink); }
+  main { flex:1; width:100%; padding-bottom:8px; }
+  img { max-width:100%; }
+  a { color:#EFC65C; }
+  header { background:rgba(9,14,25,.95); backdrop-filter:blur(10px);
+           border-bottom:1px solid var(--border); padding:12px 22px;
+           display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px 14px;
            position:sticky; top:0; z-index:50; }
-  header .logo { color:#fff; font-size:21px; font-weight:800; letter-spacing:1.5px; }
-  header .logo a { color:#fff; background:none; padding:0; box-shadow:none; font-size:21px; }
+  header .logo { color:var(--head); font-size:20px; font-weight:800; letter-spacing:1.5px; white-space:nowrap; }
+  header .logo a { color:var(--head); background:none; padding:0; box-shadow:none; font-size:20px; min-height:0; }
   header nav { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
-  header a { color:#fff; background:linear-gradient(135deg,#7c5cff,#4f46e5);
-             text-decoration:none; font-size:13px; font-weight:600; letter-spacing:.3px;
-             padding:8px 15px; border-radius:9px; }
-  header a.ghost { background:rgba(124,92,255,.08); color:#c9d4ea; border:1px solid #2c3a5e;
-                   box-shadow:none; }
-  header a.ghost:hover { border-color:#7c5cff; color:#fff; }
-  footer { border-top:1px solid #1e293b; padding:22px; text-align:center; color:#7d8aa5;
+  header a { color:#fff; background:linear-gradient(135deg,#F6C453,#E8930C);
+             text-decoration:none; font-size:13.5px; font-weight:700; letter-spacing:.3px;
+             padding:9px 15px; border-radius:9px; min-height:44px;
+             display:inline-flex; align-items:center; }
+  header a.ghost { background:rgba(242,179,61,.06); color:#D8E2F2; border:1px solid #2A3C5F;
+                   box-shadow:none; font-weight:600; }
+  header a.ghost:hover { border-color:var(--gold); color:#fff; }
+  footer { border-top:1px solid #1B2947; padding:24px 20px 100px; text-align:center; color:#7E92B4;
            font-size:13.5px; margin-top:20px; }
-  footer b { color:#a78bfa; letter-spacing:1px; }
-  .wrap { max-width:1120px; margin:32px auto; padding:0 20px; width:100%; }
-  .card { background:linear-gradient(165deg, #141b2d, #101625);
-          border:1px solid #26314d; border-radius:16px;
-          padding:26px; margin-bottom:24px;
-          box-shadow:0 10px 30px rgba(0,0,0,.45); }
-  h2 { color:#fff; margin:0 0 18px; font-size:20px; font-weight:700; letter-spacing:.3px; }
-  h3 { color:#eef2fb; margin:0 0 10px; font-size:17.5px; font-weight:700; }
-  .tablewrap { overflow-x:auto; }
-  table { width:100%; border-collapse:collapse; font-size:15.5px; }
-  th, td { padding:12px 10px; border-bottom:1px solid rgba(255,255,255,.06); text-align:left; vertical-align:middle; }
-  th { color:#a78bfa; font-weight:700; font-size:12px;
-       text-transform:uppercase; letter-spacing:1.2px; border-bottom:1px solid #26314d; }
-  .badge { padding:4px 12px; border-radius:20px; font-size:11.5px;
-           font-weight:700; letter-spacing:.4px; white-space:nowrap; border:1px solid transparent; }
-  .running { background:rgba(6,78,59,.55); color:#34d399; border-color:rgba(52,211,153,.4); }
-  .stopped { background:rgba(51,65,85,.5); color:#b9cbdd; border-color:rgba(185,203,221,.28); }
-  .crashed { background:rgba(127,29,29,.5); color:#f87171; border-color:rgba(248,113,113,.4); }
-  .expired { background:rgba(120,53,15,.55); color:#fbbf24; border-color:rgba(251,191,36,.45); }
-  .plan-premium { background:linear-gradient(135deg,#7c5cff,#4f46e5); color:#fff; }
-  .plan-free { background:rgba(51,65,85,.5); color:#b9cbdd; border-color:rgba(185,203,221,.28); }
-  .key-unused { background:rgba(6,78,59,.55); color:#34d399; border-color:rgba(52,211,153,.4); }
-  .key-used { background:rgba(51,65,85,.5); color:#b9cbdd; border-color:rgba(185,203,221,.28); }
-  .key-revoked { background:rgba(127,29,29,.5); color:#f87171; border-color:rgba(248,113,113,.4); }
-  .banned { background:rgba(127,29,29,.5); color:#f87171; border-color:rgba(248,113,113,.4); }
-  button, .btn { background:linear-gradient(135deg,#7c5cff,#4f46e5);
-                 color:#fff; border:none; padding:10px 18px; border-radius:10px; font-weight:600;
-                 cursor:pointer; font-size:13.5px; letter-spacing:.3px; text-decoration:none;
-                 display:inline-block; font-family:'Inter',sans-serif;
+  footer b { color:var(--gold); letter-spacing:1px; }
+  .wrap { max-width:1120px; margin:28px auto; padding:0 20px; width:100%; }
+  .card { background:linear-gradient(165deg, var(--panel1), var(--panel2));
+          border:1px solid var(--border); border-radius:16px;
+          padding:24px; margin-bottom:22px;
+          box-shadow:0 10px 28px rgba(0,0,0,.42); }
+  h2 { color:var(--head); margin:0 0 16px; font-size:20px; font-weight:700; letter-spacing:.3px; }
+  h3 { color:#F2F6FD; margin:0 0 10px; font-size:17px; font-weight:700; }
+  .tablewrap { overflow-x:auto; -webkit-overflow-scrolling:touch; }
+  table { width:100%; border-collapse:collapse; font-size:15px; }
+  th, td { padding:11px 10px; border-bottom:1px solid rgba(255,255,255,.06); text-align:left; vertical-align:middle; }
+  th { color:var(--gold); font-weight:700; font-size:12px;
+       text-transform:uppercase; letter-spacing:1.2px; border-bottom:1px solid var(--border); }
+  .badge { padding:5px 12px; border-radius:20px; font-size:12px;
+           font-weight:700; letter-spacing:.4px; white-space:nowrap; border:1px solid transparent;
+           display:inline-block; }
+  .running { background:rgba(6,60,44,.55); color:#34D399; border-color:rgba(52,211,153,.4); }
+  .stopped { background:rgba(51,65,85,.5); color:#B9CBDD; border-color:rgba(185,203,221,.28); }
+  .crashed { background:rgba(127,29,29,.5); color:#F87171; border-color:rgba(248,113,113,.4); }
+  .expired { background:rgba(120,53,15,.55); color:#FBBF24; border-color:rgba(251,191,36,.45); }
+  .plan-premium { background:linear-gradient(135deg,#F6C453,#E8930C); color:var(--gold-ink); }
+  .plan-free { background:rgba(51,65,85,.5); color:#B9CBDD; border-color:rgba(185,203,221,.28); }
+  .key-unused { background:rgba(6,60,44,.55); color:#34D399; border-color:rgba(52,211,153,.4); }
+  .key-used { background:rgba(51,65,85,.5); color:#B9CBDD; border-color:rgba(185,203,221,.28); }
+  .key-revoked { background:rgba(127,29,29,.5); color:#F87171; border-color:rgba(248,113,113,.4); }
+  .banned { background:rgba(127,29,29,.5); color:#F87171; border-color:rgba(248,113,113,.4); }
+  button, .btn { background:linear-gradient(135deg,#F6C453,#E8930C);
+                 color:var(--gold-ink); border:none; padding:11px 18px; border-radius:10px; font-weight:700;
+                 cursor:pointer; font-size:14px; letter-spacing:.3px; text-decoration:none;
+                 display:inline-flex; align-items:center; justify-content:center; gap:6px;
+                 min-height:44px; font-family:'Inter',sans-serif;
                  transition:transform .08s ease, filter .15s ease; }
-  button:hover, .btn:hover { filter:brightness(1.12); transform:translateY(-1px); }
-  button.grey, .btn.grey { background:rgba(124,92,255,.08); color:#c9d4ea; border:1px solid #2c3a5e; box-shadow:none; }
-  button.grey:hover, .btn.grey:hover { border-color:#7c5cff; color:#fff; filter:none; }
-  button.red { background:rgba(127,29,29,.9); color:#fecaca; border:1px solid rgba(248,113,113,.5); box-shadow:none; }
+  button:hover, .btn:hover { filter:brightness(1.07); transform:translateY(-1px); }
+  button.grey, .btn.grey { background:rgba(242,179,61,.07); color:#D8E2F2; border:1px solid #2A3C5F; box-shadow:none; font-weight:600; }
+  button.grey:hover, .btn.grey:hover { border-color:var(--gold); color:#fff; filter:none; }
+  button.red { background:rgba(127,29,29,.9); color:#FECACA; border:1px solid rgba(248,113,113,.5); box-shadow:none; }
   button:disabled { opacity:.5; cursor:not-allowed; transform:none; }
-  form.inline { display:inline; }
+  form.inline { display:inline-flex; }
+  .actions { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+  .actions form { display:inline-flex; }
   input[type=text], input[type=password], input[type=email], input[type=number], select, textarea {
-                 background:#0a0f1a; border:1px solid #2c3a5e; color:#eef2fb;
+                 background:#0A111F; border:1px solid #2A3C5F; color:#F0F4FC;
                  padding:12px 14px; border-radius:10px; width:100%; margin:7px 0 16px;
                  font-family:'Inter',sans-serif; font-size:16px; font-weight:500; }
   textarea { min-height:110px; resize:vertical; }
-  input:focus, select:focus, textarea:focus { outline:none; border-color:#7c5cff;
-                 box-shadow:0 0 0 3px rgba(124,92,255,.18); }
-  input[type=file] { margin:7px 0 16px; color:#c9d4ea; font-size:15px; width:auto; }
-  input[type=checkbox] { width:18px; height:18px; vertical-align:-3px; accent-color:#7c5cff; }
-  label { font-size:15px; color:#a9b8d0; font-weight:600; }
-  .err { background:rgba(127,29,29,.45); border:1px solid rgba(248,113,113,.45); color:#fecaca;
-         padding:13px; border-radius:10px; margin-bottom:16px; font-size:15px; }
-  .okmsg { background:rgba(6,78,59,.45); border:1px solid rgba(52,211,153,.4); color:#bbf7d0;
-           padding:13px; border-radius:10px; margin-bottom:16px; font-size:15px; }
-  .announce { background:rgba(124,92,255,.12); border:1px solid rgba(124,92,255,.5); color:#ddd3ff;
-              padding:14px 18px; border-radius:12px; margin-bottom:24px; font-size:16px; font-weight:600; }
-  pre.log { background:#05080f; color:#34d399; border:1px solid #26314d; padding:18px;
-            border-radius:10px; font-size:13.5px; white-space:pre-wrap; word-wrap:break-word;
+  input:focus, select:focus, textarea:focus { outline:none; border-color:var(--gold);
+                 box-shadow:0 0 0 3px rgba(242,179,61,.20); }
+  input[type=file] { margin:7px 0 16px; color:#C9D4EA; font-size:15px; width:auto; max-width:100%; }
+  input[type=checkbox] { width:19px; height:19px; vertical-align:-3px; accent-color:var(--gold2); }
+  label { font-size:15px; color:#A9BAD4; font-weight:600; }
+  .err { background:rgba(127,29,29,.45); border:1px solid rgba(248,113,113,.45); color:#FECACA;
+         padding:13px 15px; border-radius:10px; margin-bottom:16px; font-size:15px; }
+  .okmsg { background:rgba(6,60,44,.45); border:1px solid rgba(52,211,153,.4); color:#BBF7D0;
+           padding:13px 15px; border-radius:10px; margin-bottom:16px; font-size:15px; }
+  .announce { background:var(--gold-soft); border:1px solid var(--gold-line); color:#F7E3B0;
+              padding:14px 18px; border-radius:12px; margin-bottom:22px; font-size:16px; font-weight:600; }
+  pre.log { background:#060B14; color:#7EE2A8; border:1px solid var(--border); padding:16px;
+            border-radius:10px; font-size:13px; white-space:pre-wrap; word-wrap:break-word;
             max-height:70vh; overflow:auto; font-family:Consolas,Menlo,monospace; }
-  .muted { color:#8494b3; font-size:13.5px; }
-  .center { max-width:440px; margin:8vh auto; }
-  .tagline { text-align:center; color:#8494b3; font-size:14.5px; margin-top:14px; letter-spacing:.3px; }
+  .muted { color:var(--muted); font-size:14px; }
+  .center { max-width:440px; margin:7vh auto; }
+  .tagline { text-align:center; color:var(--muted); font-size:14.5px; margin-top:14px; letter-spacing:.3px; }
   /* Landing page */
-  .hero { text-align:center; padding:64px 20px 54px; max-width:900px; margin:0 auto; }
+  .hero { text-align:center; padding:60px 20px 50px; max-width:900px; margin:0 auto; }
   .hud-rings { position:relative; width:150px; height:150px; margin:0 auto 16px; }
-  .hud-rings span { position:absolute; inset:0; border-radius:50%; border:2px dashed rgba(124,92,255,.55); }
-  .hud-rings span:nth-child(2) { inset:22px; border:2px solid rgba(167,139,250,.55); }
-  .hud-rings span:nth-child(3) { inset:44px; border:2px dashed rgba(124,92,255,.7); }
+  .hud-rings span { position:absolute; inset:0; border-radius:50%; border:2px dashed rgba(242,179,61,.5); }
+  .hud-rings span:nth-child(2) { inset:22px; border:2px solid rgba(242,179,61,.45); }
+  .hud-rings span:nth-child(3) { inset:44px; border:2px dashed rgba(242,179,61,.65); }
   .hud-rings .core { position:absolute; inset:62px; border-radius:50%;
-                     background:radial-gradient(circle at 35% 35%, #c4b5fd, #7c5cff 60%, #4f46e5);
-                     box-shadow:0 0 30px rgba(124,92,255,.55); }
-  .hero .kicker { color:#a78bfa; font-weight:700; letter-spacing:4px;
+                     background:radial-gradient(circle at 35% 35%, #FFE1A1, #F2B33D 60%, #D97706);
+                     box-shadow:0 0 30px rgba(242,179,61,.45); }
+  .hero .kicker { color:var(--gold); font-weight:700; letter-spacing:4px;
                   font-size:13px; text-transform:uppercase; }
-  .hero h1 { font-size:48px; line-height:1.14; margin:18px 0 8px; font-weight:800; color:#fff; }
-  .hero h1 .gold { background:linear-gradient(120deg,#a78bfa,#7c5cff); -webkit-background-clip:text;
+  .hero h1 { font-size:clamp(30px,7.5vw,48px); line-height:1.14; margin:18px 0 8px; font-weight:800; color:#fff; }
+  .hero h1 .gold { background:linear-gradient(120deg,#FFD97A,#E8930C); -webkit-background-clip:text;
                    background-clip:text; color:transparent; }
-  .hero p.sub { font-size:19px; color:#a9b8d0; max-width:640px; margin:14px auto 32px; line-height:1.55; }
+  .hero p.sub { font-size:18.5px; color:#A9BAD4; max-width:640px; margin:14px auto 30px; line-height:1.55; }
   .hero .cta { display:flex; gap:14px; justify-content:center; flex-wrap:wrap; }
-  .hero .cta .btn { padding:15px 32px; font-size:15px; border-radius:11px; }
-  .hero .cta .btn.ghost { background:rgba(124,92,255,.06); color:#eef2fb; border:1.5px solid rgba(124,92,255,.65); box-shadow:none; }
+  .hero .cta .btn { padding:14px 30px; font-size:15px; border-radius:11px; min-height:50px; }
+  .hero .cta .btn.ghost { background:rgba(242,179,61,.05); color:#F0F4FC; border:1.5px solid var(--gold-line); box-shadow:none; }
   .section { max-width:1120px; margin:0 auto; padding:26px 20px; width:100%; }
   .section h2 { text-align:center; font-size:27px; margin-bottom:26px; }
-  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:18px; }
-  .feature { background:linear-gradient(165deg, #141b2d, #101625);
-             border:1px solid #26314d; border-radius:14px; padding:24px;
-             box-shadow:0 8px 24px rgba(0,0,0,.4); }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:18px; }
+  .feature { background:linear-gradient(165deg, var(--panel1), var(--panel2));
+             border:1px solid var(--border); border-radius:14px; padding:24px;
+             box-shadow:0 8px 24px rgba(0,0,0,.38); }
   .feature .icon { font-size:30px; margin-bottom:10px; }
-  .feature p { color:#9fb0ca; font-size:15px; line-height:1.55; margin:0; }
-  .pricing { display:grid; grid-template-columns:repeat(auto-fit,minmax(225px,1fr)); gap:22px;
+  .feature p { color:#9FB0CA; font-size:15px; line-height:1.55; margin:0; }
+  .pricing { display:grid; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:22px;
              max-width:1120px; margin:14px auto 0; }
-  .price-card { background:linear-gradient(165deg, #141b2d, #101625);
-                border:1.5px solid #26314d; border-radius:16px; padding:32px 28px;
+  .price-card { background:linear-gradient(165deg, var(--panel1), var(--panel2));
+                border:1.5px solid var(--border); border-radius:16px; padding:32px 28px;
                 text-align:center; position:relative;
-                box-shadow:0 12px 32px rgba(0,0,0,.5); }
-  .price-card.premium { border-color:rgba(124,92,255,.8); box-shadow:0 12px 40px rgba(0,0,0,.5), 0 0 30px rgba(124,92,255,.18); }
+                box-shadow:0 12px 32px rgba(0,0,0,.48); }
+  .price-card.premium { border-color:var(--gold-line); box-shadow:0 12px 40px rgba(0,0,0,.48), 0 0 26px rgba(242,179,61,.12); }
   .price-card .planname { font-size:16px; font-weight:800; letter-spacing:2px; text-transform:uppercase; color:#fff; }
-  .price-card.premium .planname { color:#a78bfa; }
+  .price-card.premium .planname { color:var(--gold); }
   .price-card .price { font-size:38px; font-weight:800; margin:12px 0 4px; color:#fff; }
-  .price-card.premium .price { color:#c4b5fd; }
+  .price-card.premium .price { color:#FFD97A; }
   .price-card ul { list-style:none; padding:0; margin:20px 0 26px; text-align:left; }
-  .price-card li { padding:8px 0; border-bottom:1px solid rgba(255,255,255,.06); color:#d8e0ef; font-size:15.5px; }
-  .price-card li:before { content:"✓ "; color:#a78bfa; font-weight:800; }
+  .price-card li { padding:8px 0; border-bottom:1px solid rgba(255,255,255,.06); color:#D8E0EF; font-size:15.5px; }
+  .price-card li:before { content:"✓ "; color:var(--gold); font-weight:800; }
   .price-card .ribbon { position:absolute; top:-14px; left:50%; transform:translateX(-50%);
-                background:linear-gradient(135deg,#7c5cff,#4f46e5); color:#fff; font-weight:800;
+                background:linear-gradient(135deg,#F6C453,#E8930C); color:var(--gold-ink); font-weight:800;
                 font-size:12px; padding:5px 16px; border-radius:20px;
                 letter-spacing:1px; white-space:nowrap; }
-  .faq details { background:linear-gradient(165deg, #141b2d, #101625);
-                 border:1px solid #26314d; border-radius:12px;
+  .faq details { background:linear-gradient(165deg, var(--panel1), var(--panel2));
+                 border:1px solid var(--border); border-radius:12px;
                  padding:16px 20px; margin-bottom:12px; }
-  .faq summary { font-size:15px; color:#eef2fb; cursor:pointer; letter-spacing:.3px; font-weight:600; }
-  .faq p { color:#9fb0ca; font-size:15px; line-height:1.55; margin:10px 0 0; }
+  .faq summary { font-size:15px; color:#F2F6FD; cursor:pointer; letter-spacing:.3px; font-weight:600; }
+  .faq p { color:#9FB0CA; font-size:15px; line-height:1.55; margin:10px 0 0; }
   /* Stat cards (admin + dashboard strips) */
-  .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:16px; margin-bottom:24px; }
-  .stat { background:linear-gradient(165deg, #141b2d, #101625);
-          border:1px solid #26314d; border-radius:14px; padding:22px; text-align:center;
-          box-shadow:0 8px 22px rgba(0,0,0,.35); }
-  .stat .num { font-size:32px; font-weight:800; color:#a78bfa; line-height:1.1; }
-  .stat .lbl { color:#8494b3; font-size:12.5px; text-transform:uppercase; letter-spacing:1px; margin-top:4px; }
-  .pbar { height:12px; background:rgba(255,255,255,.06); border:1px solid rgba(124,92,255,.4);
+  .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(158px,1fr)); gap:14px; margin-bottom:22px; }
+  .stat { background:linear-gradient(165deg, var(--panel1), var(--panel2));
+          border:1px solid var(--border); border-radius:14px; padding:20px 14px; text-align:center;
+          box-shadow:0 8px 22px rgba(0,0,0,.33); }
+  .stat .num { font-size:30px; font-weight:800; color:var(--gold); line-height:1.1; word-break:break-word; }
+  .stat .lbl { color:var(--muted); font-size:12.5px; text-transform:uppercase; letter-spacing:1px; margin-top:5px; }
+  .pbar { height:12px; background:rgba(255,255,255,.06); border:1px solid var(--gold-line);
           border-radius:8px; overflow:hidden; margin-top:10px; }
-  .pbar > div { height:100%; background:linear-gradient(90deg,#4f46e5,#7c5cff); }
-  .keybox { background:#05080f; border:1px solid rgba(124,92,255,.55); border-radius:10px; padding:16px 18px;
-            font-family:Consolas, monospace; font-size:16px; line-height:1.9; color:#34d399;
+  .pbar > div { height:100%; background:linear-gradient(90deg,#E8930C,#F6C453); }
+  .keybox { background:#060B14; border:1px solid var(--gold-line); border-radius:10px; padding:16px 18px;
+            font-family:Consolas, monospace; font-size:16px; line-height:1.9; color:#7EE2A8;
             white-space:pre-wrap; word-wrap:break-word; }
-  code.key { font-family:Consolas, monospace; background:#05080f; padding:2px 8px; border-radius:6px; color:#34d399; }
+  code.key { font-family:Consolas, monospace; background:#060B14; padding:2px 8px; border-radius:6px; color:#7EE2A8; }
   /* Dashboard premium plan boxes */
-  .planbox { flex:1; min-width:180px; background:rgba(11,15,23,.6); border:1.5px solid rgba(124,92,255,.55);
+  .planbox { flex:1; min-width:170px; background:rgba(9,14,25,.55); border:1.5px solid var(--gold-line);
              border-radius:12px; padding:18px; text-align:center; }
-  .planbox .pname { font-weight:800; letter-spacing:1.5px; font-size:12.5px; color:#a78bfa; }
+  .planbox .pname { font-weight:800; letter-spacing:1.5px; font-size:12.5px; color:var(--gold); }
   .planbox .pprice { font-size:29px; font-weight:800; margin:8px 0; color:#fff; }
   /* Drag & drop upload zone */
-  .dropzone { border:2px dashed rgba(124,92,255,.45); border-radius:14px; padding:30px 18px;
-              text-align:center; cursor:pointer; background:rgba(124,92,255,.04);
+  .dropzone { border:2px dashed var(--gold-line); border-radius:14px; padding:28px 18px;
+              text-align:center; cursor:pointer; background:var(--gold-soft);
               transition:border-color .15s ease, background .15s ease;
               margin:7px 0 16px; }
-  .dropzone:hover { border-color:rgba(167,139,250,.8); background:rgba(124,92,255,.06); }
-  .dropzone.dragover { border-color:#7c5cff; background:rgba(124,92,255,.13); }
+  .dropzone:hover { border-color:var(--gold); }
+  .dropzone.dragover { border-color:var(--gold); background:rgba(242,179,61,.18); }
   .dropzone .dz-icon { font-size:38px; }
-  .dropzone .dz-title { color:#eef2fb; font-size:16px; letter-spacing:.5px; margin-top:6px; font-weight:700; }
-  .dropzone .dz-sub { color:#8494b3; font-size:14px; margin-top:6px; }
-  .dropzone .dz-file { margin-top:12px; color:#a78bfa; font-weight:700; font-size:15.5px; word-break:break-all; }
+  .dropzone .dz-title { color:#F2F6FD; font-size:16px; letter-spacing:.5px; margin-top:6px; font-weight:700; }
+  .dropzone .dz-sub { color:var(--muted); font-size:14px; margin-top:6px; }
+  .dropzone .dz-file { margin-top:12px; color:var(--gold); font-weight:700; font-size:15.5px; word-break:break-all; }
   .dropzone input[type=file] { display:none; }
-  /* Dashboard two-column layout */
-  .dash-grid { display:grid; grid-template-columns:1fr; gap:24px; align-items:start; }
-  .dash-grid .card { margin-bottom:0; }
-  @media (min-width:980px) { .dash-grid { grid-template-columns:1.45fr 1fr; } }
-  /* v6 additions */
-  .prem-badge { background:linear-gradient(135deg,#7c5cff,#4f46e5); color:#fff; padding:3px 10px;
-                border-radius:20px; font-size:11px; font-weight:700; letter-spacing:.5px; }
-  .locked-card { text-align:center; padding:44px 26px; }
+  /* Dashboard quick links */
+  .quickgrid { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:14px; }
+  .quick { display:block; text-decoration:none; background:rgba(255,255,255,.03);
+           border:1px solid var(--border); border-radius:14px; padding:18px 16px; color:var(--ink);
+           transition:border-color .15s ease, transform .08s ease; }
+  .quick:hover { border-color:var(--gold); transform:translateY(-1px); }
+  .quick .qi { font-size:26px; }
+  .quick .qt { font-weight:700; margin-top:8px; font-size:15.5px; color:#fff; }
+  .quick .qs { color:var(--muted); font-size:13px; margin-top:3px; line-height:1.45; }
+  /* Item cards (bots & websites lists) */
+  .item-head { display:flex; justify-content:space-between; align-items:flex-start; gap:10px; flex-wrap:wrap; }
+  .item-head .iname { font-size:18px; font-weight:700; color:#fff; word-break:break-word; }
+  .item-head .iname a { color:#fff; text-decoration:none; }
+  .item-head .iname a:hover { color:var(--gold); }
+  .meta { display:grid; grid-template-columns:repeat(auto-fit,minmax(118px,1fr)); gap:10px 18px; margin:14px 0 16px; }
+  .meta .k { font-size:11.5px; text-transform:uppercase; letter-spacing:1px; color:var(--muted); }
+  .meta .v { font-size:15px; color:#EDF2FA; margin-top:2px; word-break:break-word; }
+  .toolbar-row { display:flex; gap:10px; flex-wrap:wrap; margin-bottom:16px; align-items:center; }
+  .toolbar-row input[type=text] { flex:1; min-width:170px; margin:0; }
+  .toolbar-row select { width:auto; margin:0; min-height:44px; }
+  .site-flex { display:flex; gap:18px; flex-wrap:wrap; }
+  .site-main { flex:1; min-width:230px; }
+  .qr-box { text-align:center; }
+  .qr-box .muted { margin-top:6px; }
+  .urlrow { display:flex; gap:8px; flex-wrap:wrap; align-items:center; word-break:break-all; margin-top:4px; }
+  /* v6.1 additions */
+  .prem-badge { background:linear-gradient(135deg,#F6C453,#E8930C); color:var(--gold-ink); padding:3px 10px;
+                border-radius:20px; font-size:11px; font-weight:800; letter-spacing:.5px; }
+  .locked-card { text-align:center; padding:42px 24px; }
   .locked-card .lock { font-size:44px; margin-bottom:10px; }
-  .wa-float { position:fixed; right:20px; bottom:20px; z-index:99; width:56px; height:56px;
-              border-radius:50%; background:#22c55e; color:#fff; font-size:27px;
+  .wa-float { position:fixed; right:18px; bottom:18px; z-index:99; width:54px; height:54px;
+              border-radius:50%; background:#22C55E; color:#fff; font-size:26px;
               display:flex; align-items:center; justify-content:center; text-decoration:none;
               box-shadow:0 8px 24px rgba(0,0,0,.5); }
   .wa-float:hover { filter:brightness(1.1); }
-  .editor-layout { display:grid; grid-template-columns:250px 1fr; gap:0; border:1px solid #26314d;
-                   border-radius:14px; overflow:hidden; background:#0a0f1a; }
-  .filetree { border-right:1px solid #26314d; padding:14px; max-height:74vh; overflow:auto;
-              font-size:14px; background:#0d1322; }
-  .filetree .fitem { padding:6px 9px; border-radius:8px; cursor:pointer; color:#c9d4ea;
-                     white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .filetree .fitem:hover { background:rgba(124,92,255,.12); }
-  .filetree .fitem.active { background:rgba(124,92,255,.22); color:#fff; }
-  .filetree .ffolder { color:#a78bfa; font-weight:700; cursor:default; }
+  /* Dedicated editor page */
+  .ed-wrap { max-width:1440px; margin:18px auto; padding:0 16px; width:100%; }
+  .ed-top { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:14px; }
+  .ed-top .ed-title { font-size:19px; font-weight:800; color:#fff; letter-spacing:.3px; }
+  .ed-grid { display:grid; grid-template-columns:1fr; gap:20px; align-items:start; }
+  .editor-layout { display:grid; grid-template-columns:232px minmax(0,1fr); gap:0;
+                   border:1px solid var(--border); border-radius:14px; overflow:hidden; background:#0A1322; }
+  .filetree { border-right:1px solid var(--border); padding:12px; max-height:70vh; overflow:auto;
+              font-size:14px; background:#0C1524; }
+  .filetree .fitem { padding:9px 10px; border-radius:8px; cursor:pointer; color:#C9D4EA;
+                     white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-height:38px; }
+  .filetree .fitem:hover { background:rgba(242,179,61,.10); }
+  .filetree .fitem.active { background:rgba(242,179,61,.20); color:#fff; }
+  .filetree .ffolder { color:var(--gold); font-weight:700; cursor:default; }
   .editor-main { display:flex; flex-direction:column; min-width:0; }
   .editor-toolbar { display:flex; gap:8px; flex-wrap:wrap; align-items:center; padding:10px 12px;
-                    border-bottom:1px solid #26314d; background:#0d1322; }
-  #monaco { height:56vh; min-height:340px; }
-  .preview-wrap { border:1px solid #26314d; border-radius:14px; overflow:hidden; background:#fff; }
-  .preview-wrap iframe { width:100%; height:52vh; border:0; display:block; }
+                    border-bottom:1px solid var(--border); background:#0C1524; }
+  .editor-toolbar .curfile { color:#fff; font-weight:700; word-break:break-all; }
+  #monaco { height:58vh; min-height:320px; }
+  .preview-wrap { border:1px solid var(--border); border-radius:14px; overflow:hidden; background:#fff; }
+  .preview-wrap iframe { width:100%; height:56vh; border:0; display:block; }
+  .preview-pane { display:none; }
+  .pv-overlay { position:fixed; inset:0; z-index:300; background:var(--bg); display:none; flex-direction:column; }
+  .pv-overlay.open { display:flex; }
+  .pv-bar { display:flex; gap:8px; align-items:center; flex-wrap:wrap; padding:10px 12px;
+            border-bottom:1px solid var(--border); background:#0C1524; }
+  .pv-bar .pv-title { color:#fff; font-weight:700; flex:1; }
+  .pv-overlay iframe { flex:1; width:100%; border:0; background:#fff; }
+  .only-mobile { display:none !important; }
   .act-list { list-style:none; padding:0; margin:0; }
   .act-list li { padding:9px 2px; border-bottom:1px solid rgba(255,255,255,.06); font-size:14.5px; }
-  .act-list .when { color:#8494b3; font-size:12.5px; }
+  .act-list .when { color:var(--muted); font-size:12.5px; }
   .tpl-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:18px; }
-  .tpl-card { border:1px solid #26314d; border-radius:14px; overflow:hidden; background:#101625; }
+  .tpl-card { border:1px solid var(--border); border-radius:14px; overflow:hidden; background:var(--panel2); }
   .tpl-card .tpl-head { padding:30px 18px; text-align:center; font-size:34px;
-                        background:linear-gradient(150deg, rgba(124,92,255,.28), rgba(79,70,229,.1)); }
+                        background:linear-gradient(150deg, rgba(242,179,61,.22), rgba(217,119,6,.07)); }
   .tpl-card .tpl-body { padding:16px 18px; }
   .qr-img { border-radius:10px; background:#fff; padding:6px; }
-  @media (max-width:820px) { .editor-layout { grid-template-columns:1fr; }
-    .filetree { border-right:0; border-bottom:1px solid #26314d; max-height:200px; } }
-  @media (max-width:640px) { .hero h1 { font-size:33px; } .hero { padding:44px 16px 36px; }
-                             header { padding:12px 14px; } header .logo { font-size:18px; } }
+  @media (min-width:1024px) {
+    .ed-grid { grid-template-columns:minmax(0,1.45fr) minmax(0,1fr); }
+    .preview-pane { display:block; }
+    #monaco { height:62vh; }
+  }
+  @media (max-width:1023px) { .only-mobile { display:inline-flex !important; } }
+  @media (max-width:900px) {
+    header { flex-direction:column; align-items:stretch; padding:12px 14px; gap:10px; }
+    header .logo { text-align:left; }
+    header nav { flex-wrap:nowrap; overflow-x:auto; -webkit-overflow-scrolling:touch;
+                 scrollbar-width:none; padding-bottom:2px; }
+    header nav::-webkit-scrollbar { display:none; }
+    header nav a { flex:0 0 auto; }
+    .wrap { margin:20px auto; padding:0 14px; }
+    .editor-layout { grid-template-columns:1fr; }
+    .filetree { display:flex; flex-direction:row; flex-wrap:nowrap; overflow-x:auto; gap:6px;
+                border-right:0; border-bottom:1px solid var(--border); max-height:none;
+                -webkit-overflow-scrolling:touch; }
+    .filetree .fitem { flex:0 0 auto; border:1px solid #263757; background:rgba(255,255,255,.03); }
+    .filetree .muted { flex:0 0 auto; align-self:center; }
+    #monaco { height:calc(100dvh - 290px); min-height:300px; }
+  }
+  @media (max-width:640px) {
+    .hero { padding:42px 14px 32px; }
+    .hero p.sub { font-size:16.5px; }
+    .hero .cta .btn { flex:1 1 100%; }
+    .section { padding:20px 14px; }
+    .section h2 { font-size:23px; }
+    .card { padding:18px 16px; }
+    .stats { grid-template-columns:repeat(2,1fr); }
+    .stat .num { font-size:25px; }
+    .price-card { padding:26px 20px; }
+    .planbox { flex:1 1 100%; }
+    .center { margin:4vh auto; }
+    table { display:block; overflow-x:auto; -webkit-overflow-scrolling:touch; }
+    th, td { white-space:nowrap; padding:10px 8px; }
+    .tablewrap th, .tablewrap td { white-space:nowrap; }
+    pre.log { font-size:12.5px; padding:13px; }
+    .wa-float { width:52px; height:52px; right:16px; bottom:16px; }
+    .quickgrid { grid-template-columns:repeat(2,1fr); }
+    .meta { grid-template-columns:repeat(2,1fr); }
+    h2 { font-size:19px; }
+  }
 </style>
 """
+
 
 FOOTER = """<footer><b>MR X BOT HOSTING</b> — One panel. Unlimited bots.<br>
 <span style="font-size:12.5px">Run your Telegram bots 24/7 from one simple panel.</span></footer><a class="wa-float" target="_blank" rel="noopener" href="https://wa.me/{{ settings.whatsapp }}" title="WhatsApp Support">💬</a>"""
@@ -1417,16 +1504,14 @@ LANDING_HTML = """<!doctype html><html><head><meta charset="utf-8">
     <div class="price-card">
       <div class="planname">Free</div>
       <div class="price">Rs. 0</div>
-      <div class="muted">forever</div>
+      <div class="muted">no card needed</div>
       <ul>
         <li>1 bot — runs for 24 hours</li>
-        <li>1 hosted website</li>
         <li>Start / stop / restart</li>
         <li>Live logs</li>
         <li>Auto-restart option</li>
       </ul>
-      <a class="btn grey" style="background:#2c2c2c;color:#eee;border:1px solid #3d3d3d"
-         href="{{ url_for('register') }}">Register Free</a>
+      <a class="btn grey" href="{{ url_for('register') }}">Register Free</a>
     </div>
     <div class="price-card premium">
       <div class="planname">Premium</div>
@@ -1479,7 +1564,7 @@ LANDING_HTML = """<!doctype html><html><head><meta charset="utf-8">
   <h2>Frequently Asked Questions</h2>
   <div class="faq">
     <details><summary>How does MR X Bot Hosting work?</summary>
-      <p>Register for a free account, then add your bot: upload a .py file (or a full .zip project), paste the token from @BotFather, and press Start. Your bot runs 24/7 from our panel — no server skills needed.</p></details>
+      <p>Register for a free account, then add your bot: upload a .py file (or a full .zip project), paste the token from @BotFather, and press Start — no server skills needed. On the Free plan your bot runs for 24 hours; Premium bots run 24/7.</p></details>
     <details><summary>What files can I upload?</summary>
       <p>A single Python .py file, or a complete project as a .zip. ZIPs are extracted automatically, the entry file (main.py, bot.py, app.py or run.py) is detected for you, and requirements.txt is installed automatically.</p></details>
     <details><summary>How do I get Premium?</summary>
@@ -1507,7 +1592,7 @@ LOGIN_HTML = """<!doctype html><html><head><meta charset="utf-8">
   <input type="password" name="password" required autocomplete="current-password">
   <button type="submit" style="width:100%; padding:13px">Login</button>
 </form>
-<p class="tagline">No account yet? <a href="{{ url_for('register') }}" style="color:#a78bfa">Register free</a></p>
+<p class="tagline">No account yet? <a href="{{ url_for('register') }}" style="color:#EFC65C">Register free</a></p>
 <p class="muted" style="text-align:center">Admin? Log in with username <b>admin</b> and the panel password.</p>
 </div></div></main>
 """ + FOOTER + """</body></html>"""
@@ -1531,7 +1616,7 @@ REGISTER_HTML = """<!doctype html><html><head><meta charset="utf-8">
   <button type="submit" style="width:100%; padding:13px">Register — Free Plan</button>
 </form>
 {% endif %}
-<p class="tagline">Already registered? <a href="{{ url_for('login') }}" style="color:#a78bfa">Login</a></p>
+<p class="tagline">Already registered? <a href="{{ url_for('login') }}" style="color:#EFC65C">Login</a></p>
 <p class="muted" style="text-align:center">Free plan: 1 bot for 24 hours. Premium = unlimited, with a license key.</p>
 </div></div></main>
 """ + FOOTER + """</body></html>"""
@@ -1566,7 +1651,8 @@ a new key extends your Premium from your current expiry date.</p>
 
 USER_HEADER = """<header><div class="logo">MR X BOT HOSTING</div>
 <nav>
-<a class="ghost" href="{{ url_for('dashboard') }}">🤖 My Bots</a>
+<a class="ghost" href="{{ url_for('dashboard') }}">🏠 Dashboard</a>
+<a class="ghost" href="{{ url_for('bots_page') }}">🤖 My Bots</a>
 <a class="ghost" href="{{ url_for('websites') }}">🌐 My Websites</a>
 <a class="ghost" href="{{ url_for('templates_page') }}">🧩 Templates</a>
 <a class="ghost" href="{{ url_for('my_keys') }}">🎟️ My Keys</a>
@@ -1607,7 +1693,7 @@ DASH_HTML = """<!doctype html><html><head><meta charset="utf-8">
   <div class="stat"><div class="num">{{ stats.sites }}</div><div class="lbl">My Websites</div></div>
 </div>
 {% if plan == 'Premium' %}
-<div class="card" style="padding:18px 26px">
+<div class="card" style="padding:18px 24px">
   <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px">
     <b>💎 Premium active</b>
     <span class="muted">{{ days_left }} day(s) left · until {{ expiry }}</span>
@@ -1617,9 +1703,29 @@ DASH_HTML = """<!doctype html><html><head><meta charset="utf-8">
 {% endif %}
 
 <div class="card">
+<h2>🚀 Quick Links</h2>
+<div class="quickgrid">
+  <a class="quick" href="{{ url_for('bots_page') }}"><div class="qi">🤖</div>
+    <div class="qt">My Bots</div><div class="qs">Start, stop, logs &amp; settings for every bot</div></a>
+  <a class="quick" href="{{ url_for('add_bot_page') }}"><div class="qi">➕</div>
+    <div class="qt">Add a Bot</div><div class="qs">Upload a .py file or a full .zip project</div></a>
+  <a class="quick" href="{{ url_for('websites') }}"><div class="qi">🌐</div>
+    <div class="qt">My Websites</div><div class="qs">Your hosted sites &amp; the code editor</div></a>
+  <a class="quick" href="{{ url_for('templates_page') }}"><div class="qi">🧩</div>
+    <div class="qt">Bot Templates</div><div class="qs">Ready-made bots, live in one click</div></a>
+  <a class="quick" href="{{ url_for('redeem') }}"><div class="qi">💎</div>
+    <div class="qt">Redeem Key</div><div class="qs">Activate or extend Premium instantly</div></a>
+  <a class="quick" href="{{ url_for('tickets') }}"><div class="qi">🎫</div>
+    <div class="qt">Support Tickets</div><div class="qs">Questions? We reply inside the panel</div></a>
+</div>
+</div>
+
+{% if plan == 'Free' %}
+<div class="card">
 <h2>💎 Get Premium — Buy a Key</h2>
-<p class="muted" style="margin-top:0">Premium = <b style="color:#eee">Unlimited bots</b>. Pick a plan and tap
-<b style="color:#eee">Get a Key</b> — you will be taken straight to our WhatsApp to buy your key.</p>
+<p class="muted" style="margin-top:0">Premium = <b style="color:#eee">Unlimited bots + unlimited websites</b> and every
+pro feature. Pick a plan and tap <b style="color:#eee">Get a Key</b> — you will be taken
+straight to our WhatsApp to buy your key.</p>
 <div style="display:flex;gap:14px;flex-wrap:wrap">
   <div class="planbox">
     <div class="pname">PREMIUM · 2 DAYS</div>
@@ -1642,6 +1748,7 @@ DASH_HTML = """<!doctype html><html><head><meta charset="utf-8">
 </div>
 <p class="muted" style="margin-bottom:0">Already bought a key? Open <b>Redeem Key</b> in the menu and enter it — Premium activates instantly.</p>
 </div>
+{% endif %}
 
 {% if activity %}
 <div class="card">
@@ -1652,60 +1759,130 @@ DASH_HTML = """<!doctype html><html><head><meta charset="utf-8">
 </div>
 {% endif %}
 
-<div class="dash-grid">
-<div class="card">
-<h2>My Bots ({{ bots|length }})</h2>
+</div></main>
+""" + FOOTER + """</body></html>"""
+
+BOTS_HTML = """<!doctype html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>My Bots — MR X Bot Hosting</title>""" + CSS + """</head><body>
+""" + USER_HEADER + """
+<main><div class="wrap">
+<div class="ed-top">
+  <span class="ed-title">🤖 My Bots ({{ bots|length }})</span>
+  <span style="flex:1"></span>
+  <a class="btn" href="{{ url_for('add_bot_page') }}">➕ Add a Bot</a>
+</div>
+{% if flash %}<div class="{{ 'okmsg' if flash.kind == 'ok' else 'err' }}">{{ flash.msg }}</div>{% endif %}
+{% if plan == 'Free' %}<div class="announce">🆓 Free plan: <b>1 bot</b> that runs for <b>24 hours</b> — then it stops automatically. Premium = unlimited bots, running 24/7.</div>{% endif %}
+
 {% if bots %}
-<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px">
-  <input type="text" id="botsearch" placeholder="🔎 Search my bots by name…" style="flex:1;min-width:180px;margin:0">
-  <select id="botsort" style="width:auto;margin:0"><option value="">Sort…</option><option value="name">Name A–Z</option><option value="status">Status</option></select>
+<div class="toolbar-row">
+  <input type="text" id="botsearch" placeholder="🔎 Search my bots by name…">
+  <select id="botsort"><option value="">Sort…</option><option value="name">Name A–Z</option><option value="status">Status</option></select>
   <form class="inline" method="post" action="{{ url_for('start_all') }}"><button type="submit">▶ Start all</button></form>
   <form class="inline" method="post" action="{{ url_for('stop_all') }}"><button class="grey" type="submit">⏹ Stop all</button></form>
 </div>
-<div class="tablewrap">
-<table>
-<tr><th>Name</th><th>Status</th><th>Uptime</th><th>Memory</th><th>Restarts</th><th>Token</th><th>Auto-restart</th><th>Actions</th></tr>
+<div id="botlist">
 {% for b in bots %}
-<tr class="botrow" data-name="{{ b.name|lower|e }}" data-status="{{ b.status }}">
-  <td><b>{{ b.name|e }}</b><br><span class="muted">{{ b.file|e }}</span>{% if b.notes %}<br><span class="muted">📝 {{ b.notes|e }}</span>{% endif %}</td>
-  <td>{% if b.free_expired %}<span class="badge expired">expired</span><br><span class="muted">Expired — go Premium</span>{% elif b.free_left %}<span class="badge {{ b.status }}">{{ b.status }}</span><br><span class="muted">Free time left: {{ b.free_left }}</span>{% else %}<span class="badge {{ b.status }}">{{ b.status }}</span>{% endif %}</td>
-  <td>{{ b.uptime }}<br><span class="muted">uptime {{ b.uptime_pct }}%</span></td>
-  <td>{{ b.memory }}</td>
-  <td>{{ b.restart_count }}<br><span class="muted">crashes: {{ b.crash_count }}</span>{% if b.last_crash %}<br><span class="muted">last crash: {{ b.last_crash }}</span>{% endif %}</td>
-  <td class="muted">{{ b.token_masked }}</td>
-  <td>
-    <form class="inline" method="post" action="{{ url_for('toggle_autorestart', bot_id=b.id) }}">
-      <button class="grey" type="submit">{{ 'ON' if b.auto_restart else 'OFF' }}</button>
-    </form>
-  </td>
-  <td>
+<div class="card botcard" data-name="{{ b.name|lower|e }}" data-status="{{ b.status }}">
+  <div class="item-head">
+    <span class="iname"><a href="{{ url_for('edit_bot', bot_id=b.id) }}">{{ b.name|e }}</a></span>
+    {% if b.free_expired %}<span class="badge expired">EXPIRED</span>
+    {% else %}<span class="badge {{ b.status }}">{{ b.status|upper }}</span>{% endif %}
+  </div>
+  {% if b.free_expired %}<p class="muted" style="margin:8px 0 0">⏰ Free 24 hours ended — <b style="color:#eee">Expired — go Premium</b> to run this bot again.</p>
+  {% elif b.free_left %}<p class="muted" style="margin:8px 0 0">⏰ Free time left: <b style="color:#eee">{{ b.free_left }}</b></p>{% endif %}
+  {% if b.notes %}<p class="muted" style="margin:8px 0 0">📝 {{ b.notes|e }}</p>{% endif %}
+  <div class="meta">
+    <div><div class="k">File</div><div class="v">{{ b.file|e }}</div></div>
+    <div><div class="k">Uptime</div><div class="v">{{ b.uptime }} · {{ b.uptime_pct }}%</div></div>
+    <div><div class="k">Memory</div><div class="v">{{ b.memory }}</div></div>
+    <div><div class="k">Restarts</div><div class="v">{{ b.restart_count }} · crashes {{ b.crash_count }}</div></div>
+    <div><div class="k">Token</div><div class="v">{{ b.token_masked }}</div></div>
+    <div><div class="k">Auto-restart</div><div class="v">{{ 'ON' if b.auto_restart else 'OFF' }}</div></div>
+  </div>
+  {% if b.last_crash %}<p class="muted" style="margin:0 0 12px">Last crash: {{ b.last_crash }}</p>{% endif %}
+  <div class="actions">
     {% if b.status == 'running' %}
-    <form class="inline" method="post" action="{{ url_for('stop', bot_id=b.id) }}"><button class="grey">Stop</button></form>
-    <form class="inline" method="post" action="{{ url_for('restart', bot_id=b.id) }}"><button>Restart</button></form>
+    <form method="post" action="{{ url_for('stop', bot_id=b.id) }}"><button class="grey" type="submit">⏹ Stop</button></form>
+    <form method="post" action="{{ url_for('restart', bot_id=b.id) }}"><button type="submit">🔁 Restart</button></form>
     {% else %}
-    <form class="inline" method="post" action="{{ url_for('start', bot_id=b.id) }}"><button>Start</button></form>
+    <form method="post" action="{{ url_for('start', bot_id=b.id) }}"><button type="submit">▶ Start</button></form>
     {% endif %}
-    <a class="btn grey" href="{{ url_for('logs', bot_id=b.id) }}">Logs</a>
-    <a class="btn grey" href="{{ url_for('edit_bot', bot_id=b.id) }}">Edit</a>
+    <a class="btn grey" href="{{ url_for('logs', bot_id=b.id) }}">📜 Logs</a>
+    <a class="btn grey" href="{{ url_for('edit_bot', bot_id=b.id) }}">⚙️ Manage</a>
     <a class="btn grey" href="{{ url_for('bot_files', bot_id=b.id) }}">📁 Files</a>
     <a class="btn grey" href="{{ url_for('download_bot', bot_id=b.id) }}">⬇ Get</a>
-    <form class="inline" method="post" action="{{ url_for('duplicate_bot', bot_id=b.id) }}">
+    <form method="post" action="{{ url_for('toggle_autorestart', bot_id=b.id) }}">
+      <button class="grey" type="submit">Auto-restart: {{ 'ON' if b.auto_restart else 'OFF' }}</button></form>
+    <form method="post" action="{{ url_for('duplicate_bot', bot_id=b.id) }}">
       <button class="grey" type="submit">⧉ Copy</button></form>
-    <form class="inline" method="post" action="{{ url_for('delete', bot_id=b.id) }}"
+    <form method="post" action="{{ url_for('delete', bot_id=b.id) }}"
           onsubmit="return confirm('Delete this bot and its files?')">
-      <button class="red">Delete</button></form>
-  </td>
-</tr>
+      <button class="red" type="submit">🗑 Delete</button></form>
+  </div>
+</div>
 {% endfor %}
-</table>
 </div>
 {% else %}
-<p class="muted">No bots yet. Add your first bot below.</p>
-{% endif %}
+<div class="card" style="text-align:center;padding:38px 22px">
+  <div style="font-size:42px">🤖</div>
+  <h2 style="margin-top:10px">No bots yet</h2>
+  <p class="muted">Add your first bot — it takes under a minute.</p>
+  <p style="margin:18px 0 4px"><a class="btn" style="padding:13px 30px;font-size:15.5px"
+     href="{{ url_for('add_bot_page') }}">➕ Add a Bot</a></p>
 </div>
+{% endif %}
 
+</div></main>
+""" + FOOTER + """
+<script>
+// Bot search: filter the cards by name without reloading.
+(function(){
+  var bs = document.getElementById('botsearch');
+  if (!bs) return;
+  bs.addEventListener('input', function(){
+    var q = bs.value.toLowerCase();
+    document.querySelectorAll('.botcard').forEach(function(r){
+      r.style.display = (r.getAttribute('data-name') || '').indexOf(q) >= 0 ? '' : 'none';
+    });
+  });
+})();
+// Bot sort: reorder cards by name or status.
+(function(){
+  var sel = document.getElementById('botsort');
+  if (!sel) return;
+  sel.addEventListener('change', function(){
+    var rows = Array.prototype.slice.call(document.querySelectorAll('.botcard'));
+    if (!rows.length) return;
+    var parent = rows[0].parentNode;
+    rows.sort(function(a, b){
+      if (sel.value === 'name') return (a.getAttribute('data-name')||'').localeCompare(b.getAttribute('data-name')||'');
+      if (sel.value === 'status') return (a.getAttribute('data-status')||'').localeCompare(b.getAttribute('data-status')||'');
+      return 0;
+    });
+    rows.forEach(function(r){ parent.appendChild(r); });
+  });
+})();
+// Refresh the list every 20s, but never while the user is searching or interacting.
+setInterval(function(){
+  var bs = document.getElementById('botsearch');
+  if (bs && (bs.value || document.activeElement === bs)) return;
+  if (document.activeElement && document.activeElement.tagName === 'SELECT') return;
+  location.reload();
+}, 20000);
+</script>
+</body></html>"""
+
+ADD_BOT_HTML = """<!doctype html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Add a Bot — MR X Bot Hosting</title>""" + CSS + """</head><body>
+""" + USER_HEADER + """
+<main><div class="wrap" style="max-width:760px">
+<p><a class="btn grey" href="{{ url_for('bots_page') }}">← My Bots</a></p>
+{% if flash %}<div class="{{ 'okmsg' if flash.kind == 'ok' else 'err' }}">{{ flash.msg }}</div>{% endif %}
 <div class="card">
-<h2>Add a Bot</h2>
+<h2>➕ Add a Bot</h2>
 {% if plan == 'Free' %}<div class="announce" style="margin-bottom:16px">🆓 Free plan: <b>1 bot</b> that runs for <b>24 hours</b> — then it stops automatically. Premium = unlimited bots, running 24/7.</div>{% endif %}
 {% if at_limit %}
 <div class="err">{{ limit_msg }}</div>
@@ -1719,61 +1896,14 @@ DASH_HTML = """<!doctype html><html><head><meta charset="utf-8">
   <input type="text" name="token" placeholder="123456:ABC... (optional if the token is inside your .py file)">
   <label><input type="checkbox" name="auto_restart"> Auto-restart if the bot crashes</label>
   <br><br>
-  <button type="submit" style="padding:13px 30px;font-size:16.5px" {% if at_limit %}disabled{% endif %}>Add Bot</button>
+  <button type="submit" style="padding:13px 30px;font-size:16px;width:100%" {% if at_limit %}disabled{% endif %}>Add Bot</button>
 </form>
 <p class="muted">Bot file (.py) or a full project (.zip) — ZIPs are extracted automatically and requirements.txt is installed for you.<br>
 Tip: your bot can read its token from the environment variable <b>BOT_TOKEN</b>.
 Keep each bot's token separate — one token per bot, pasted only here.</p>
 </div>
-</div>
-
 </div></main>
-""" + FOOTER + """
-<script>
-// Bot search: filter the rows by name without reloading.
-(function(){
-  var bs = document.getElementById('botsearch');
-  if (!bs) return;
-  bs.addEventListener('input', function(){
-    var q = bs.value.toLowerCase();
-    document.querySelectorAll('.botrow').forEach(function(r){
-      r.style.display = (r.getAttribute('data-name') || '').indexOf(q) >= 0 ? '' : 'none';
-    });
-  });
-})();
-// Bot sort: reorder rows by name or status.
-(function(){
-  var sel = document.getElementById('botsort');
-  if (!sel) return;
-  sel.addEventListener('change', function(){
-    var rows = Array.prototype.slice.call(document.querySelectorAll('.botrow'));
-    if (!rows.length) return;
-    var tbody = rows[0].parentNode;
-    rows.sort(function(a, b){
-      if (sel.value === 'name') return (a.getAttribute('data-name')||'').localeCompare(b.getAttribute('data-name')||'');
-      if (sel.value === 'status') return (a.getAttribute('data-status')||'').localeCompare(b.getAttribute('data-status')||'');
-      return 0;
-    });
-    rows.forEach(function(r){ tbody.appendChild(r); });
-  });
-})();
-// Refresh the bot list every 15s, but NEVER while the Add Bot form is in use
-// (typing, a chosen file, or focus inside the form all pause the refresh).
-setInterval(function(){
-  var f = document.getElementById('addform');
-  if (!f) { location.reload(); return; }
-  var name = f.querySelector('input[name="name"]');
-  var token = f.querySelector('input[name="token"]');
-  var file = f.querySelector('input[name="botfile"]');
-  var bs = document.getElementById('botsearch');
-  var busy = (name && name.value) || (token && token.value) ||
-             (file && file.files && file.files.length) ||
-             (bs && (bs.value || document.activeElement === bs)) ||
-             f.contains(document.activeElement);
-  if (!busy) location.reload();
-}, 15000);
-</script>
-""" + DROPZONE_JS + """</body></html>"""
+""" + FOOTER + DROPZONE_JS + """</body></html>"""
 
 LOG_HTML = """<!doctype html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -2280,7 +2410,7 @@ WEBSITES_HTML = """<!doctype html><html><head><meta charset="utf-8">
 <title>My Websites — MR X Bot Hosting</title>""" + CSS + """</head><body>
 """ + USER_HEADER + """
 <main><div class="wrap">
-<h2 style="font-size:26px">🌐 My Websites ({{ sites|length }} / {{ limit_label }}) {% if not premium %}<span class="prem-badge">PREMIUM</span>{% endif %}</h2>
+<h2 style="font-size:25px">🌐 My Websites ({{ sites|length }} / {{ limit_label }}) {% if not premium %}<span class="prem-badge">PREMIUM</span>{% endif %}</h2>
 {% if flash %}<div class="{{ 'okmsg' if flash.kind == 'ok' else 'err' }}">{{ flash.msg }}</div>{% endif %}
 
 {% if not premium %}
@@ -2309,67 +2439,78 @@ Or start from a <a href="{{ url_for('site_templates_page') }}">🎨 ready-made t
 </form>
 <p class="muted" style="margin-bottom:0">After creating, open the <b style="color:#eee">Code Editor</b>
 to write your site right here in the panel (no files needed), or upload a
-<b>.zip</b> of the whole site / a single <b>.html</b> below. Static sites only
+<b>.zip</b> of the whole site / a single <b>.html</b> from the site's card below. Static sites only
 (HTML / CSS / JS / images) — up to 50 MB per site.</p>
 </div>
 {% endif %}
 
-<div class="card">
-<h2>My Websites</h2>
 {% if sites %}
-<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px">
-  <input type="text" id="sitesearch" placeholder="🔎 Search my websites…" style="flex:1;min-width:180px;margin:0">
-  <select id="sitesort" style="width:auto;margin:0">
+<div class="toolbar-row">
+  <input type="text" id="sitesearch" placeholder="🔎 Search my websites…">
+  <select id="sitesort">
     <option value="">Sort…</option>
     <option value="name">Name A–Z</option>
     <option value="newest">Newest first</option>
     <option value="size">Biggest first</option>
   </select>
 </div>
-<div class="tablewrap">
-<table>
-<tr><th>Site</th><th>Live URL</th><th>Files</th><th>Size</th><th>Created</th><th>QR</th><th>Upload / Replace</th><th>Actions</th></tr>
+<div id="sitelist">
 {% for s in sites %}
-<tr class="siterow" data-name="{{ s.name|lower|e }}" data-created="{{ s.created or 0 }}" data-size="{{ s.size or 0 }}">
-  <td><b>{{ s.name|e }}</b></td>
-  <td><a href="{{ s.url }}" target="_blank" rel="noopener">{{ s.url }}</a>
-      <button class="grey copylink" type="button" data-url="{{ request.host_url }}s/{{ s.name }}/" style="padding:5px 10px">📋 Copy Link</button></td>
-  <td>{{ s.files }}</td>
-  <td>{{ s.size_label }}</td>
-  <td>{{ s.created_label }}</td>
-  <td><img class="qr-img" width="76" height="76" alt="QR code for {{ s.name|e }}"
-       src="https://api.qrserver.com/v1/create-qr-code/?size=120x120&data={{ (request.host_url ~ 's/' ~ s.name ~ '/')|urlencode }}"></td>
-  <td>
-    {% if premium %}
-    <form method="post" enctype="multipart/form-data"
-          action="{{ url_for('upload_site', sitename=s.name) }}" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-      <input type="file" name="sitefile" accept=".zip,.html" required style="margin:0">
-      <button class="grey" type="submit">Upload</button>
-    </form>
-    {% else %}<span class="prem-badge">PREMIUM</span>{% endif %}
-  </td>
-  <td>
-    <a class="btn grey" href="{{ s.url }}" target="_blank" rel="noopener">Visit</a>
-    {% if premium %}
-    <a class="btn" href="{{ url_for('site_editor', sitename=s.name) }}">🧑‍💻 Editor</a>
-    <a class="btn grey" href="{{ url_for('site_download', sitename=s.name) }}">⬇ Backup ZIP</a>
-    <form class="inline" method="post" action="{{ url_for('site_clone', sitename=s.name) }}"
-          onsubmit="var n=prompt('Clone {{ s.name|e }} as (new site name):'); if(!n){return false;} this.newname.value=n;">
-      <input type="hidden" name="newname" value="">
-      <button class="grey" type="submit">⧉ Clone</button></form>
-    {% endif %}
-    <form class="inline" method="post" action="{{ url_for('delete_site', sitename=s.name) }}"
-          onsubmit="return confirm('Delete this website and all its files?')">
-      <button class="red">Delete</button></form>
-  </td>
-</tr>
+<div class="card sitecard" data-name="{{ s.name|lower|e }}" data-created="{{ s.created or 0 }}" data-size="{{ s.size or 0 }}">
+  <div class="site-flex">
+    <div class="site-main">
+      <div class="item-head">
+        <span class="iname">{% if premium %}<a href="{{ url_for('site_editor', sitename=s.name) }}">{{ s.name|e }}</a>{% else %}{{ s.name|e }}{% endif %}</span>
+        <span class="badge running">● LIVE</span>
+      </div>
+      <div class="urlrow">
+        <a href="{{ s.url }}" target="_blank" rel="noopener">{{ s.url }}</a>
+        <button class="grey copylink" type="button" data-url="{{ request.host_url }}s/{{ s.name }}/" style="min-height:38px;padding:7px 12px">📋 Copy Link</button>
+      </div>
+      <div class="meta">
+        <div><div class="k">Files</div><div class="v">{{ s.files }}</div></div>
+        <div><div class="k">Size</div><div class="v">{{ s.size_label }}</div></div>
+        <div><div class="k">Created</div><div class="v">{{ s.created_label }}</div></div>
+      </div>
+      {% if premium %}
+      <form method="post" enctype="multipart/form-data"
+            action="{{ url_for('upload_site', sitename=s.name) }}"
+            style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:14px">
+        <input type="file" name="sitefile" accept=".zip,.html" required style="margin:0;flex:1;min-width:180px">
+        <button class="grey" type="submit">⬆ Upload / Replace</button>
+      </form>
+      {% endif %}
+      <div class="actions">
+        <a class="btn grey" href="{{ s.url }}" target="_blank" rel="noopener">🌐 Visit</a>
+        {% if premium %}
+        <a class="btn" href="{{ url_for('site_editor', sitename=s.name) }}">🧑‍💻 Editor</a>
+        <a class="btn grey" href="{{ url_for('site_download', sitename=s.name) }}">⬇ Backup ZIP</a>
+        <form method="post" action="{{ url_for('site_clone', sitename=s.name) }}"
+              onsubmit="var n=prompt('Clone {{ s.name|e }} as (new site name):'); if(!n){return false;} this.newname.value=n;">
+          <input type="hidden" name="newname" value="">
+          <button class="grey" type="submit">⧉ Clone</button></form>
+        {% endif %}
+        <form method="post" action="{{ url_for('delete_site', sitename=s.name) }}"
+              onsubmit="return confirm('Delete this website and all its files?')">
+          <button class="red" type="submit">🗑 Delete</button></form>
+      </div>
+    </div>
+    <div class="qr-box">
+      <img class="qr-img" width="104" height="104" alt="QR code for {{ s.name|e }}"
+           src="https://api.qrserver.com/v1/create-qr-code/?size=140x140&data={{ (request.host_url ~ 's/' ~ s.name ~ '/')|urlencode }}">
+      <div class="muted">Scan to open</div>
+    </div>
+  </div>
+</div>
 {% endfor %}
-</table>
 </div>
-{% else %}
-<p class="muted">No websites yet.{% if premium %} Create your first one above.{% endif %}</p>
+{% elif premium %}
+<div class="card" style="text-align:center;padding:34px 22px">
+  <div style="font-size:40px">🌐</div>
+  <h2 style="margin-top:10px">No websites yet</h2>
+  <p class="muted" style="margin-bottom:0">Create your first one above — it goes live instantly.</p>
+</div>
 {% endif %}
-</div>
 
 </div></main>
 """ + FOOTER + """
@@ -2378,22 +2519,22 @@ to write your site right here in the panel (no files needed), or upload a
   var q = document.getElementById('sitesearch');
   if (q) q.addEventListener('input', function(){
     var v = q.value.toLowerCase();
-    document.querySelectorAll('.siterow').forEach(function(r){
+    document.querySelectorAll('.sitecard').forEach(function(r){
       r.style.display = (r.getAttribute('data-name') || '').indexOf(v) >= 0 ? '' : 'none';
     });
   });
   var sel = document.getElementById('sitesort');
   if (sel) sel.addEventListener('change', function(){
-    var rows = Array.prototype.slice.call(document.querySelectorAll('.siterow'));
+    var rows = Array.prototype.slice.call(document.querySelectorAll('.sitecard'));
     if (!rows.length) return;
-    var tbody = rows[0].parentNode;
+    var parent = rows[0].parentNode;
     rows.sort(function(a, b){
       if (sel.value === 'name') return (a.getAttribute('data-name')||'').localeCompare(b.getAttribute('data-name')||'');
       if (sel.value === 'newest') return (+b.getAttribute('data-created')||0) - (+a.getAttribute('data-created')||0);
       if (sel.value === 'size') return (+b.getAttribute('data-size')||0) - (+a.getAttribute('data-size')||0);
       return 0;
     });
-    rows.forEach(function(r){ tbody.appendChild(r); });
+    rows.forEach(function(r){ parent.appendChild(r); });
   });
   document.querySelectorAll('.copylink').forEach(function(btn){
     btn.addEventListener('click', function(){
@@ -2455,7 +2596,7 @@ SITE_MSG_HTML = """<!doctype html><html><head><meta charset="utf-8">
 <main><div class="wrap center"><div class="card" style="text-align:center">
 <h2>{{ title }}</h2>
 <p class="muted">{{ msg }}</p>
-<p class="muted" style="font-size:13px;margin-bottom:0">Hosted by <b style="color:#a78bfa">MR X BOT HOSTING</b></p>
+<p class="muted" style="font-size:13px;margin-bottom:0">Hosted by <b style="color:#EFC65C">MR X BOT HOSTING</b></p>
 </div></div></main>
 </body></html>"""
 
@@ -2763,6 +2904,18 @@ def _dash_context(user):
 @user_required
 def dashboard():
     return render_template_string(DASH_HTML, **_dash_context(current_user()))
+
+
+@app.route("/bots")
+@user_required
+def bots_page():
+    return render_template_string(BOTS_HTML, **_dash_context(current_user()))
+
+
+@app.route("/bots/add")
+@user_required
+def add_bot_page():
+    return render_template_string(ADD_BOT_HTML, **_dash_context(current_user()))
 
 
 @app.route("/redeem", methods=["GET", "POST"])
@@ -4380,10 +4533,10 @@ V4_BADGE_CSS = """
   .topen { background:rgba(91,26,26,.6); color:#f87171; border-color:rgba(248,113,113,.45); }
   .tans { background:rgba(20,83,45,.6); color:#4ade80; border-color:rgba(74,222,128,.45); }
   .tclosed { background:rgba(60,70,84,.5); color:#b9cbdd; border-color:rgba(185,203,221,.3); }
-  .abar { height:14px; background:rgba(255,255,255,.06); border:1px solid rgba(124,92,255,.3);
+  .abar { height:14px; background:rgba(255,255,255,.06); border:1px solid rgba(242,179,61,.3);
           border-radius:7px; overflow:hidden; min-width:120px; }
-  .abar > div { height:100%; background:linear-gradient(90deg,#4f46e5,#7c5cff); }
-  .abar.gold > div { background:linear-gradient(90deg,#7c5cff,#c4b5fd); }
+  .abar > div { height:100%; background:linear-gradient(90deg,#B45309,#F2B33D); }
+  .abar.gold > div { background:linear-gradient(90deg,#E8930C,#FFD97A); }
 </style>
 """
 
@@ -4487,7 +4640,7 @@ FILE_EDIT_HTML = """<!doctype html><html><head><meta charset="utf-8">
 Save, then restart the bot to run the new code.</p>
 <form method="post" action="{{ url_for('bot_file_save', bot_id=bot.id) }}">
   <input type="hidden" name="path" value="{{ path|e }}">
-  <div id="monaco" style="height:56vh;min-height:340px;border:1px solid #26314d;border-radius:10px;overflow:hidden"></div>
+  <div id="monaco" style="height:56vh;min-height:340px;border:1px solid #21304E;border-radius:10px;overflow:hidden"></div>
   <textarea name="content" id="srctext" style="display:none">{{ content|e }}</textarea>
   <br>
   <button type="submit" style="padding:13px 30px">💾 Save File</button>
@@ -4581,7 +4734,7 @@ TICKET_HTML = """<!doctype html><html><head><meta charset="utf-8">
 <div class="card">
 <h2>🎫 {{ t.subject|e }} <span class="badge t{{ t.status }}">{{ t.status }}</span></h2>
 {% for m in t.messages %}
-<div style="border-left:3px solid {{ '#a78bfa' if m.sender == 'admin' else '#7c5cff' }};
+<div style="border-left:3px solid {{ '#F2B33D' if m.sender == 'admin' else '#5B7DB8' }};
             padding:10px 16px;margin-bottom:14px;background:rgba(255,255,255,.03);border-radius:0 10px 10px 0">
   <div class="muted">{{ '🛠️ Support' if m.sender == 'admin' else '🧑 ' + t.username }} · {{ m.when }}</div>
   <div style="font-size:16.5px;white-space:pre-wrap">{{ m.text|e }}</div>
@@ -5792,49 +5945,64 @@ def _list_site_files(username, sitename):
 SITE_EDITOR_HTML = """<!doctype html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Code Editor — {{ sitename|e }} — MR X Bot Hosting</title>""" + CSS + """</head><body>
-""" + USER_HEADER + """
-<main><div class="wrap" style="max-width:1240px">
-<p><a class="btn grey" href="{{ url_for('websites') }}">← My Websites</a>
-<a class="btn grey" target="_blank" rel="noopener" href="/s/{{ sitename|e }}/">🌐 Open Live Site</a></p>
+<main><div class="ed-wrap">
+<div class="ed-top">
+  <a class="btn grey" href="{{ url_for('websites') }}">← My Websites</a>
+  <span class="ed-title">🧑‍💻 {{ sitename|e }}</span>
+  <span class="prem-badge">PREMIUM</span>
+  <span style="flex:1"></span>
+  <a class="btn grey" target="_blank" rel="noopener" href="/s/{{ sitename|e }}/">🌐 Open Live Site</a>
+</div>
 <div id="edmsg"></div>
-<div class="card" style="padding:18px">
-<h2 style="margin-bottom:6px">🧑‍💻 Code Editor — {{ sitename|e }} <span class="prem-badge">PREMIUM</span></h2>
-<p class="muted" style="margin-top:0">VS Code-style editor. Pick a file, write code,
-hit <b style="color:#eee">Save</b>, check the <b style="color:#eee">Live Preview</b>, then
-<b style="color:#eee">Deploy</b> — your site is public at <b style="color:#eee">/s/{{ sitename|e }}/</b>.
-Static hosting: HTML / CSS / JS run live; PHP / Python files can be written and
-stored but are served as plain files.</p>
+<div class="ed-grid">
+<div class="card" style="padding:16px;margin-bottom:0">
+<p class="muted" style="margin:0 0 12px">Pick a file, write code, hit <b style="color:#eee">Save</b>,
+check the <b style="color:#eee">Preview</b>, then <b style="color:#eee">Deploy</b> — your site is
+public at <b style="color:#eee">/s/{{ sitename|e }}/</b>. Static hosting: HTML / CSS / JS run
+live; PHP / Python files can be written and stored but are served as plain files.</p>
 <div class="editor-layout">
   <div class="filetree" id="filetree"><div class="muted">Loading files…</div></div>
   <div class="editor-main">
     <div class="editor-toolbar">
-      <b id="curfile" style="color:#fff">No file open</b>
+      <span class="curfile" id="curfile">No file open</span>
       <span style="flex:1"></span>
       <button class="grey" type="button" id="btn-newfile">＋ File</button>
       <button class="grey" type="button" id="btn-newfolder">＋ Folder</button>
       <button class="grey" type="button" id="btn-rename">Rename</button>
       <button class="red" type="button" id="btn-delete">Delete</button>
+      <button class="grey only-mobile" type="button" id="btn-preview">👁 Preview</button>
       <button type="button" id="btn-save">💾 Save</button>
-      <button type="button" id="btn-deploy" style="background:linear-gradient(135deg,#16a34a,#15803d)">🚀 Deploy</button>
+      <button type="button" id="btn-deploy" style="background:linear-gradient(135deg,#22C55E,#15803D);color:#fff">🚀 Deploy</button>
     </div>
     <div id="monaco"></div>
   </div>
 </div>
 </div>
 
-<div class="card" style="padding:18px">
-<h2 style="margin-bottom:10px">👁️ Live Preview
-<button class="grey" type="button" id="btn-refresh" style="float:right">↻ Refresh</button></h2>
+<div class="card preview-pane" style="padding:16px;margin-bottom:0">
+<div style="display:flex;align-items:center;gap:8px;margin-bottom:10px">
+<h2 style="margin:0;flex:1">👁️ Live Preview</h2>
+<button class="grey" type="button" id="btn-refresh">↻ Refresh</button></div>
 <div class="preview-wrap"><iframe id="preview" src="{{ url_for('site_preview', sitename=sitename) }}"></iframe></div>
-<p class="muted" style="margin-bottom:0">Preview shows the last <b>saved</b> files. Save first, then refresh.</p>
+<p class="muted" style="margin:10px 0 0">Preview shows the last <b>saved</b> files. Save first, then refresh.</p>
+</div>
 </div>
 
 </div></main>
 """ + FOOTER + """
+<div class="pv-overlay" id="pvoverlay">
+  <div class="pv-bar">
+    <span class="pv-title">👁️ Preview — {{ sitename|e }}</span>
+    <button class="grey" type="button" id="btn-pv-refresh">↻ Refresh</button>
+    <button type="button" id="btn-pv-close">✖ Close</button>
+  </div>
+  <iframe id="pvframe" title="Site preview"></iframe>
+</div>
 <script src="https://cdn.jsdelivr.net/npm/monaco-editor@0.45.0/min/vs/loader.js"></script>
 <script>
 var SITE = {{ sitename|tojson }};
 var API = "/websites/" + SITE + "/api";
+var PREVIEW_URL = "{{ url_for('site_preview', sitename=sitename) }}";
 var editor = null, currentPath = null, dirty = false;
 var LANGS = {html:"html", htm:"html", css:"css", js:"javascript", mjs:"javascript",
   json:"json", php:"php", py:"python", xml:"xml", md:"markdown", txt:"plaintext",
@@ -5890,7 +6058,7 @@ function saveFile(cb){
 require.config({paths:{vs:"https://cdn.jsdelivr.net/npm/monaco-editor@0.45.0/min/vs"}});
 require(["vs/editor/editor.main"], function(){
   editor = monaco.editor.create(document.getElementById("monaco"), {
-    value: "<!-- Pick a file on the left, or create a new one. -->",
+    value: "<!-- Pick a file from the list, or create a new one. -->",
     language: "html", theme: "vs-dark", automaticLayout: true,
     fontSize: 14, minimap: {enabled: false}
   });
@@ -5908,9 +6076,20 @@ document.getElementById("btn-deploy").onclick = function(){
 };
 function refreshPreview(){
   var f = document.getElementById("preview");
-  f.src = "{{ url_for('site_preview', sitename=sitename) }}?t=" + Date.now();
+  if (f) f.src = PREVIEW_URL + "?t=" + Date.now();
+  var pf = document.getElementById("pvframe");
+  if (pf && pf.getAttribute("src")) pf.src = PREVIEW_URL + "?t=" + Date.now();
 }
 document.getElementById("btn-refresh").onclick = refreshPreview;
+document.getElementById("btn-pv-refresh").onclick = refreshPreview;
+document.getElementById("btn-preview").onclick = function(){
+  var pf = document.getElementById("pvframe");
+  if (!pf.getAttribute("src")) pf.src = PREVIEW_URL;
+  document.getElementById("pvoverlay").classList.add("open");
+};
+document.getElementById("btn-pv-close").onclick = function(){
+  document.getElementById("pvoverlay").classList.remove("open");
+};
 document.getElementById("btn-newfile").onclick = function(){
   var p = prompt("New file name (e.g. index.html, css/style.css, js/app.js):");
   if (!p) return;
