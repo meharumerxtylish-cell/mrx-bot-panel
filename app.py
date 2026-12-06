@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """
-MR X Bot Hosting Panel — v4 (Jarvis edition)
+MR X Bot Hosting Panel — v6 (fresh redesign: slate/violet theme, website code editor, 20 Premium features, Free = 1 bot for 24 hours)
 ------------------------------------------
 A single-file Flask panel to host Telegram bots, now with:
 
 - A public landing page with Free / Premium plans.
 - User accounts (register / login). Each user sees only their own bots.
-- Plan limits: Free = 2 bots, Premium = unlimited bots.
+- Plan limits: Free = 1 bot (runs 24 hours), Premium = unlimited bots.
 - License keys (MRX-XXXXXX-XXXXXX-XXXXXX) that activate Premium for a
   number of days. Users redeem keys in the panel.
 - An admin panel (stats, users, keys, all bots).
@@ -107,7 +107,7 @@ if not PANEL_PASSWORD:
 # --------------------------------------------------------------------------
 # Plans
 # --------------------------------------------------------------------------
-FREE_BOT_LIMIT = 2
+FREE_BOT_LIMIT = 1
 PREMIUM_BOT_LIMIT = 999  # shown to users as "Unlimited"
 
 
@@ -120,7 +120,7 @@ DEFAULT_SETTINGS = {
     "price_2": 50,
     "price_7": 150,
     "price_30": 400,
-    "free_limit": 2,
+    "free_limit": 1,
     "announcement": "",
     "maintenance": False,
     "registration_open": True,
@@ -346,7 +346,7 @@ def generate_keys(duration_days, quantity):
 # --------------------------------------------------------------------------
 # Website hosting (static sites, served publicly under /s/<sitename>/)
 # --------------------------------------------------------------------------
-FREE_SITE_LIMIT = 1
+FREE_SITE_LIMIT = 0
 PREMIUM_SITE_LIMIT = 999  # shown to users as "Unlimited"
 _MAX_SITE_UNPACKED = 50 * 1024 * 1024  # 50 MB cap on a site's extracted files
 _SITE_NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]{1,28}[a-z0-9]")
@@ -857,6 +857,18 @@ def _monitor_loop():
         time.sleep(3)
         now = time.time()
         db = load_db()
+        for _fb in db["bots"]:
+            _fe = _fb.get("free_expires")
+            if _fe and now > _fe:
+                _fo = get_user(_fb.get("owner"))
+                if _fo and not user_is_premium(_fo):
+                    if bot_status(_fb) == "running":
+                        stop_bot(_fb["id"])
+                        _log_line(_fb["id"], "[panel] free 24 hours over "
+                                  "- bot stopped. Go Premium to run "
+                                  "bots 24/7.")
+                    elif _fb.get("desired_running"):
+                        update_bot(_fb["id"], desired_running=False)
         for bot in db["bots"]:
             bot_id = bot["id"]
             with _proc_lock:
@@ -1036,203 +1048,276 @@ def _maintenance_gate():
     return render_template_string(MAINTENANCE_HTML), 503
 
 
+
+
 # --------------------------------------------------------------------------
-# HTML (v3 Jarvis HUD theme: deep blue-black, gold + cyan glow)
+# v6 core: activity history + premium gating (defined early — gated
+# routes below use the decorator; LOCKED_HTML itself lives in the v6
+# section near the end and is resolved at request time).
 # --------------------------------------------------------------------------
-CSS = """
+ACTIVITY_FILE = os.path.join(DATA_DIR, "activity.json")
+
+
+def log_activity(user_id, text):
+    """Append one event to a user's activity history (last 30 kept)."""
+    if not user_id:
+        return
+    try:
+        with _store_lock:
+            data = _load_json(ACTIVITY_FILE, {})
+            items = data.get(user_id) or []
+            items.append({"ts": int(time.time()), "text": text})
+            data[user_id] = items[-30:]
+            _save_json(ACTIVITY_FILE, data)
+    except Exception:
+        pass
+
+
+def get_activity(user_id, limit=30):
+    data = _load_json(ACTIVITY_FILE, {})
+    items = list(data.get(user_id) or [])
+    items.reverse()
+    return [{"text": it.get("text", ""), "when": fmt_datetime(it.get("ts"))}
+            for it in items[:limit]]
+
+
+def premium_required(view):
+    """Gate a view to Premium users (the admin always passes)."""
+    @wraps(view)
+    def wrapped(*args, **kwargs):
+        if is_admin():
+            return view(*args, **kwargs)
+        user = current_user()
+        if user is None:
+            return redirect(url_for("login"))
+        if not user_is_premium(user):
+            feature = view.__name__.replace("_", " ").title()
+            return render_template_string(
+                LOCKED_HTML, user=user, feature=feature), 403
+        return view(*args, **kwargs)
+    return wrapped
+
+
+# --------------------------------------------------------------------------
+# HTML (v6 theme: deep slate, violet-indigo accent)
+# --------------------------------------------------------------------------
+CSS = """<!-- MRX_PANEL_V6 -->
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;800;900&family=Rajdhani:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
   * { box-sizing: border-box; }
-  html { font-size:17px; }
-  body { margin:0; font-family:'Rajdhani','Segoe UI', Arial, sans-serif; color:#e8f1f8;
-         background-color:#05080f;
+  html { font-size:16.5px; }
+  body { margin:0; font-family:'Inter','Segoe UI', Arial, sans-serif; color:#e6ebf4;
+         background-color:#0b0f17;
          background-image:
-           radial-gradient(1000px 520px at 50% -120px, rgba(53,211,247,.13), transparent),
-           radial-gradient(760px 420px at 88% 108%, rgba(212,175,55,.08), transparent),
-           linear-gradient(rgba(53,211,247,.05) 1px, transparent 1px),
-           linear-gradient(90deg, rgba(53,211,247,.05) 1px, transparent 1px);
-         background-size:auto, auto, 44px 44px, 44px 44px;
+           radial-gradient(900px 480px at 50% -140px, rgba(124,92,255,.16), transparent),
+           radial-gradient(700px 400px at 92% 110%, rgba(79,70,229,.10), transparent);
+         background-attachment:fixed;
          min-height:100vh; display:flex; flex-direction:column; }
-  ::selection { background:rgba(212,175,55,.85); color:#0a0a0a; }
+  ::selection { background:rgba(124,92,255,.85); color:#fff; }
   main { flex:1; width:100%; }
-  a { color:#e8c95a; }
-  header { background:rgba(6,10,18,.92); backdrop-filter:blur(8px);
-           border-bottom:1px solid rgba(212,175,55,.55); padding:14px 26px;
+  a { color:#a78bfa; }
+  header { background:rgba(11,15,23,.94); backdrop-filter:blur(10px);
+           border-bottom:1px solid #26314d; padding:13px 26px;
            display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;
-           box-shadow:0 0 22px rgba(212,175,55,.16), 0 6px 28px rgba(0,0,0,.6);
-           position:sticky; top:0; z-index:10; }
-  header .logo { font-family:'Orbitron',sans-serif; color:#d4af37; font-size:24px; font-weight:800;
-                 letter-spacing:3px; text-shadow:0 0 16px rgba(212,175,55,.55); }
-  header .logo a { color:#d4af37; background:none; padding:0; box-shadow:none; font-size:24px; }
-  header nav { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
-  header a { font-family:'Orbitron',sans-serif; color:#111; background:linear-gradient(180deg,#e8c95a,#c9a227);
-             text-decoration:none; font-size:13px; font-weight:700; letter-spacing:.5px;
-             padding:9px 16px; border-radius:8px; box-shadow:0 0 12px rgba(212,175,55,.3); }
-  header a.ghost { background:rgba(53,211,247,.07); color:#bfeaff; border:1px solid rgba(53,211,247,.45);
+           position:sticky; top:0; z-index:50; }
+  header .logo { color:#fff; font-size:21px; font-weight:800; letter-spacing:1.5px; }
+  header .logo a { color:#fff; background:none; padding:0; box-shadow:none; font-size:21px; }
+  header nav { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  header a { color:#fff; background:linear-gradient(135deg,#7c5cff,#4f46e5);
+             text-decoration:none; font-size:13px; font-weight:600; letter-spacing:.3px;
+             padding:8px 15px; border-radius:9px; }
+  header a.ghost { background:rgba(124,92,255,.08); color:#c9d4ea; border:1px solid #2c3a5e;
                    box-shadow:none; }
-  footer { border-top:1px solid rgba(53,211,247,.18); padding:22px; text-align:center; color:#7d92a8;
-           font-size:14px; margin-top:20px; }
-  footer b { color:#d4af37; font-family:'Orbitron',sans-serif; letter-spacing:1px; }
-  .wrap { max-width:1120px; margin:34px auto; padding:0 20px; width:100%; }
-  .card { background:linear-gradient(160deg, rgba(20,30,48,.72), rgba(8,12,22,.88));
-          border:1px solid rgba(53,211,247,.28); border-radius:14px;
-          padding:26px; margin-bottom:26px;
-          box-shadow:0 0 0 1px rgba(212,175,55,.05), 0 12px 34px rgba(0,0,0,.55), 0 0 24px rgba(53,211,247,.06);
-          backdrop-filter:blur(6px); }
-  h2 { font-family:'Orbitron',sans-serif; color:#d4af37; margin:0 0 18px; font-size:21px;
-       font-weight:700; letter-spacing:1px; text-shadow:0 0 14px rgba(212,175,55,.35); }
-  h3 { color:#eaf6ff; margin:0 0 10px; font-size:18.5px; font-weight:700; }
+  header a.ghost:hover { border-color:#7c5cff; color:#fff; }
+  footer { border-top:1px solid #1e293b; padding:22px; text-align:center; color:#7d8aa5;
+           font-size:13.5px; margin-top:20px; }
+  footer b { color:#a78bfa; letter-spacing:1px; }
+  .wrap { max-width:1120px; margin:32px auto; padding:0 20px; width:100%; }
+  .card { background:linear-gradient(165deg, #141b2d, #101625);
+          border:1px solid #26314d; border-radius:16px;
+          padding:26px; margin-bottom:24px;
+          box-shadow:0 10px 30px rgba(0,0,0,.45); }
+  h2 { color:#fff; margin:0 0 18px; font-size:20px; font-weight:700; letter-spacing:.3px; }
+  h3 { color:#eef2fb; margin:0 0 10px; font-size:17.5px; font-weight:700; }
   .tablewrap { overflow-x:auto; }
-  table { width:100%; border-collapse:collapse; font-size:16px; }
-  th, td { padding:13px 10px; border-bottom:1px solid rgba(255,255,255,.07); text-align:left; vertical-align:middle; }
-  th { font-family:'Orbitron',sans-serif; color:#35d3f7; font-weight:700; font-size:12.5px;
-       text-transform:uppercase; letter-spacing:1.5px; border-bottom:1px solid rgba(53,211,247,.3); }
-  .badge { font-family:'Orbitron',sans-serif; padding:4px 12px; border-radius:20px; font-size:11.5px;
-           font-weight:700; letter-spacing:.5px; white-space:nowrap; border:1px solid transparent; }
-  .running { background:rgba(20,83,45,.6); color:#4ade80; border-color:rgba(74,222,128,.45); box-shadow:0 0 10px rgba(74,222,128,.22); }
-  .stopped { background:rgba(60,70,84,.5); color:#b9cbdd; border-color:rgba(185,203,221,.3); }
-  .crashed { background:rgba(91,26,26,.6); color:#f87171; border-color:rgba(248,113,113,.45); box-shadow:0 0 10px rgba(248,113,113,.2); }
-  .plan-premium { background:linear-gradient(180deg,#e8c95a,#c9a227); color:#111; box-shadow:0 0 14px rgba(212,175,55,.45); }
-  .plan-free { background:rgba(60,70,84,.5); color:#b9cbdd; border-color:rgba(185,203,221,.3); }
-  .key-unused { background:rgba(20,83,45,.6); color:#4ade80; border-color:rgba(74,222,128,.45); }
-  .key-used { background:rgba(60,70,84,.5); color:#b9cbdd; border-color:rgba(185,203,221,.3); }
-  .key-revoked { background:rgba(91,26,26,.6); color:#f87171; border-color:rgba(248,113,113,.45); }
-  .banned { background:rgba(91,26,26,.6); color:#f87171; border-color:rgba(248,113,113,.45); }
-  button, .btn { font-family:'Orbitron',sans-serif; background:linear-gradient(180deg,#e8c95a,#c9a227);
-                 color:#111; border:none; padding:10px 18px; border-radius:9px; font-weight:700;
-                 cursor:pointer; font-size:13px; letter-spacing:.5px; text-decoration:none;
-                 display:inline-block; box-shadow:0 0 14px rgba(212,175,55,.32);
-                 transition:transform .08s ease, filter .15s ease, box-shadow .15s ease; }
-  button:hover, .btn:hover { filter:brightness(1.09); transform:translateY(-1px); box-shadow:0 0 22px rgba(212,175,55,.5); }
-  button.grey, .btn.grey { background:rgba(53,211,247,.07); color:#cfe9ff; border:1px solid rgba(53,211,247,.45); box-shadow:none; }
-  button.grey:hover, .btn.grey:hover { box-shadow:0 0 14px rgba(53,211,247,.3); }
-  button.red { background:rgba(127,29,29,.92); color:#fecaca; border:1px solid rgba(248,113,113,.5); box-shadow:none; }
+  table { width:100%; border-collapse:collapse; font-size:15.5px; }
+  th, td { padding:12px 10px; border-bottom:1px solid rgba(255,255,255,.06); text-align:left; vertical-align:middle; }
+  th { color:#a78bfa; font-weight:700; font-size:12px;
+       text-transform:uppercase; letter-spacing:1.2px; border-bottom:1px solid #26314d; }
+  .badge { padding:4px 12px; border-radius:20px; font-size:11.5px;
+           font-weight:700; letter-spacing:.4px; white-space:nowrap; border:1px solid transparent; }
+  .running { background:rgba(6,78,59,.55); color:#34d399; border-color:rgba(52,211,153,.4); }
+  .stopped { background:rgba(51,65,85,.5); color:#b9cbdd; border-color:rgba(185,203,221,.28); }
+  .crashed { background:rgba(127,29,29,.5); color:#f87171; border-color:rgba(248,113,113,.4); }
+  .expired { background:rgba(120,53,15,.55); color:#fbbf24; border-color:rgba(251,191,36,.45); }
+  .plan-premium { background:linear-gradient(135deg,#7c5cff,#4f46e5); color:#fff; }
+  .plan-free { background:rgba(51,65,85,.5); color:#b9cbdd; border-color:rgba(185,203,221,.28); }
+  .key-unused { background:rgba(6,78,59,.55); color:#34d399; border-color:rgba(52,211,153,.4); }
+  .key-used { background:rgba(51,65,85,.5); color:#b9cbdd; border-color:rgba(185,203,221,.28); }
+  .key-revoked { background:rgba(127,29,29,.5); color:#f87171; border-color:rgba(248,113,113,.4); }
+  .banned { background:rgba(127,29,29,.5); color:#f87171; border-color:rgba(248,113,113,.4); }
+  button, .btn { background:linear-gradient(135deg,#7c5cff,#4f46e5);
+                 color:#fff; border:none; padding:10px 18px; border-radius:10px; font-weight:600;
+                 cursor:pointer; font-size:13.5px; letter-spacing:.3px; text-decoration:none;
+                 display:inline-block; font-family:'Inter',sans-serif;
+                 transition:transform .08s ease, filter .15s ease; }
+  button:hover, .btn:hover { filter:brightness(1.12); transform:translateY(-1px); }
+  button.grey, .btn.grey { background:rgba(124,92,255,.08); color:#c9d4ea; border:1px solid #2c3a5e; box-shadow:none; }
+  button.grey:hover, .btn.grey:hover { border-color:#7c5cff; color:#fff; filter:none; }
+  button.red { background:rgba(127,29,29,.9); color:#fecaca; border:1px solid rgba(248,113,113,.5); box-shadow:none; }
   button:disabled { opacity:.5; cursor:not-allowed; transform:none; }
   form.inline { display:inline; }
   input[type=text], input[type=password], input[type=email], input[type=number], select, textarea {
-                 background:rgba(2,6,12,.85); border:1px solid rgba(53,211,247,.35); color:#eaf6ff;
-                 padding:13px 14px; border-radius:9px; width:100%; margin:7px 0 16px;
-                 font-family:'Rajdhani',sans-serif; font-size:16.5px; font-weight:500; }
+                 background:#0a0f1a; border:1px solid #2c3a5e; color:#eef2fb;
+                 padding:12px 14px; border-radius:10px; width:100%; margin:7px 0 16px;
+                 font-family:'Inter',sans-serif; font-size:16px; font-weight:500; }
   textarea { min-height:110px; resize:vertical; }
-  input:focus, select:focus, textarea:focus { outline:none; border-color:#35d3f7;
-                 box-shadow:0 0 0 3px rgba(53,211,247,.16), 0 0 14px rgba(53,211,247,.25); }
-  input[type=file] { margin:7px 0 16px; color:#cfe9ff; font-size:15.5px; width:auto; }
-  input[type=checkbox] { width:19px; height:19px; vertical-align:-3px; accent-color:#d4af37; }
-  label { font-size:15.5px; color:#b9cbdd; font-weight:600; }
-  .err { background:rgba(91,26,26,.55); border:1px solid rgba(248,113,113,.5); color:#fecaca;
-         padding:13px; border-radius:9px; margin-bottom:16px; font-size:15.5px; }
-  .okmsg { background:rgba(20,83,45,.5); border:1px solid rgba(74,222,128,.45); color:#bbf7d0;
-           padding:13px; border-radius:9px; margin-bottom:16px; font-size:15.5px; }
-  .announce { background:rgba(212,175,55,.12); border:1px solid rgba(212,175,55,.55); color:#ffe98a;
-              padding:14px 18px; border-radius:12px; margin-bottom:26px; font-size:16.5px; font-weight:600;
-              box-shadow:0 0 18px rgba(212,175,55,.15); }
-  pre.log { background:#020409; color:#4ade80; border:1px solid rgba(53,211,247,.3); padding:18px;
-            border-radius:10px; font-size:14px; white-space:pre-wrap; word-wrap:break-word;
-            max-height:70vh; overflow:auto; box-shadow:inset 0 0 30px rgba(53,211,247,.05); }
-  .muted { color:#8fa3b8; font-size:13.5px; }
+  input:focus, select:focus, textarea:focus { outline:none; border-color:#7c5cff;
+                 box-shadow:0 0 0 3px rgba(124,92,255,.18); }
+  input[type=file] { margin:7px 0 16px; color:#c9d4ea; font-size:15px; width:auto; }
+  input[type=checkbox] { width:18px; height:18px; vertical-align:-3px; accent-color:#7c5cff; }
+  label { font-size:15px; color:#a9b8d0; font-weight:600; }
+  .err { background:rgba(127,29,29,.45); border:1px solid rgba(248,113,113,.45); color:#fecaca;
+         padding:13px; border-radius:10px; margin-bottom:16px; font-size:15px; }
+  .okmsg { background:rgba(6,78,59,.45); border:1px solid rgba(52,211,153,.4); color:#bbf7d0;
+           padding:13px; border-radius:10px; margin-bottom:16px; font-size:15px; }
+  .announce { background:rgba(124,92,255,.12); border:1px solid rgba(124,92,255,.5); color:#ddd3ff;
+              padding:14px 18px; border-radius:12px; margin-bottom:24px; font-size:16px; font-weight:600; }
+  pre.log { background:#05080f; color:#34d399; border:1px solid #26314d; padding:18px;
+            border-radius:10px; font-size:13.5px; white-space:pre-wrap; word-wrap:break-word;
+            max-height:70vh; overflow:auto; font-family:Consolas,Menlo,monospace; }
+  .muted { color:#8494b3; font-size:13.5px; }
   .center { max-width:440px; margin:8vh auto; }
-  .tagline { text-align:center; color:#8fa3b8; font-size:15px; margin-top:14px; letter-spacing:.4px; }
+  .tagline { text-align:center; color:#8494b3; font-size:14.5px; margin-top:14px; letter-spacing:.3px; }
   /* Landing page */
   .hero { text-align:center; padding:64px 20px 54px; max-width:900px; margin:0 auto; }
-  .hud-rings { position:relative; width:180px; height:180px; margin:0 auto 16px; }
-  .hud-rings span { position:absolute; inset:0; border-radius:50%; border:2px dashed rgba(53,211,247,.55);
-                    box-shadow:0 0 24px rgba(53,211,247,.22), inset 0 0 24px rgba(53,211,247,.12);
-                    animation:hudspin 26s linear infinite; }
-  .hud-rings span:nth-child(2) { inset:25px; border:2px solid rgba(212,175,55,.55); border-style:solid;
-                    box-shadow:0 0 20px rgba(212,175,55,.22), inset 0 0 20px rgba(212,175,55,.1);
-                    animation:none; }
-  .hud-rings span:nth-child(3) { inset:50px; border:2px dashed rgba(53,211,247,.7);
-                    animation:hudspin 16s linear infinite reverse; }
-  .hud-rings .core { position:absolute; inset:72px; border-radius:50%;
-                     background:radial-gradient(circle at 35% 35%, #ffe98a, #d4af37 60%, #8a6d1c);
-                     box-shadow:0 0 34px rgba(212,175,55,.65); }
-  @keyframes hudspin { to { transform:rotate(360deg); } }
-  .hero .kicker { font-family:'Orbitron',sans-serif; color:#35d3f7; font-weight:700; letter-spacing:4px;
-                  font-size:13.5px; text-transform:uppercase; text-shadow:0 0 12px rgba(53,211,247,.5); }
-  .hero h1 { font-family:'Orbitron',sans-serif; font-size:50px; line-height:1.14; margin:18px 0 8px; font-weight:900; }
-  .hero h1 .gold { color:#d4af37; text-shadow:0 0 30px rgba(212,175,55,.5); }
-  .hero p.sub { font-size:20px; color:#b9cbdd; max-width:640px; margin:14px auto 32px; line-height:1.55; }
+  .hud-rings { position:relative; width:150px; height:150px; margin:0 auto 16px; }
+  .hud-rings span { position:absolute; inset:0; border-radius:50%; border:2px dashed rgba(124,92,255,.55); }
+  .hud-rings span:nth-child(2) { inset:22px; border:2px solid rgba(167,139,250,.55); }
+  .hud-rings span:nth-child(3) { inset:44px; border:2px dashed rgba(124,92,255,.7); }
+  .hud-rings .core { position:absolute; inset:62px; border-radius:50%;
+                     background:radial-gradient(circle at 35% 35%, #c4b5fd, #7c5cff 60%, #4f46e5);
+                     box-shadow:0 0 30px rgba(124,92,255,.55); }
+  .hero .kicker { color:#a78bfa; font-weight:700; letter-spacing:4px;
+                  font-size:13px; text-transform:uppercase; }
+  .hero h1 { font-size:48px; line-height:1.14; margin:18px 0 8px; font-weight:800; color:#fff; }
+  .hero h1 .gold { background:linear-gradient(120deg,#a78bfa,#7c5cff); -webkit-background-clip:text;
+                   background-clip:text; color:transparent; }
+  .hero p.sub { font-size:19px; color:#a9b8d0; max-width:640px; margin:14px auto 32px; line-height:1.55; }
   .hero .cta { display:flex; gap:14px; justify-content:center; flex-wrap:wrap; }
   .hero .cta .btn { padding:15px 32px; font-size:15px; border-radius:11px; }
-  .hero .cta .btn.ghost { background:rgba(53,211,247,.06); color:#eaf6ff; border:1.5px solid rgba(212,175,55,.7); box-shadow:none; }
+  .hero .cta .btn.ghost { background:rgba(124,92,255,.06); color:#eef2fb; border:1.5px solid rgba(124,92,255,.65); box-shadow:none; }
   .section { max-width:1120px; margin:0 auto; padding:26px 20px; width:100%; }
-  .section h2 { text-align:center; font-size:28px; margin-bottom:26px; }
+  .section h2 { text-align:center; font-size:27px; margin-bottom:26px; }
   .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:18px; }
-  .feature { background:linear-gradient(160deg, rgba(20,30,48,.66), rgba(8,12,22,.85));
-             border:1px solid rgba(53,211,247,.24); border-radius:14px; padding:24px;
-             box-shadow:0 8px 24px rgba(0,0,0,.4), 0 0 16px rgba(53,211,247,.05); }
+  .feature { background:linear-gradient(165deg, #141b2d, #101625);
+             border:1px solid #26314d; border-radius:14px; padding:24px;
+             box-shadow:0 8px 24px rgba(0,0,0,.4); }
   .feature .icon { font-size:30px; margin-bottom:10px; }
-  .feature p { color:#a9bfd2; font-size:15.5px; line-height:1.55; margin:0; }
+  .feature p { color:#9fb0ca; font-size:15px; line-height:1.55; margin:0; }
   .pricing { display:grid; grid-template-columns:repeat(auto-fit,minmax(225px,1fr)); gap:22px;
              max-width:1120px; margin:14px auto 0; }
-  .price-card { background:linear-gradient(160deg, rgba(20,30,48,.66), rgba(8,12,22,.9));
-                border:1.5px solid rgba(53,211,247,.28); border-radius:16px; padding:32px 28px;
+  .price-card { background:linear-gradient(165deg, #141b2d, #101625);
+                border:1.5px solid #26314d; border-radius:16px; padding:32px 28px;
                 text-align:center; position:relative;
-                box-shadow:0 12px 32px rgba(0,0,0,.5), 0 0 18px rgba(53,211,247,.06); }
-  .price-card.premium { border-color:rgba(212,175,55,.75); box-shadow:0 12px 40px rgba(0,0,0,.5), 0 0 34px rgba(212,175,55,.24); }
-  .price-card .planname { font-family:'Orbitron',sans-serif; font-size:17px; font-weight:800; letter-spacing:2px; text-transform:uppercase; }
-  .price-card.premium .planname { color:#d4af37; }
-  .price-card .price { font-family:'Orbitron',sans-serif; font-size:38px; font-weight:800; margin:12px 0 4px; }
-  .price-card.premium .price { color:#ffd95e; text-shadow:0 0 18px rgba(212,175,55,.4); }
+                box-shadow:0 12px 32px rgba(0,0,0,.5); }
+  .price-card.premium { border-color:rgba(124,92,255,.8); box-shadow:0 12px 40px rgba(0,0,0,.5), 0 0 30px rgba(124,92,255,.18); }
+  .price-card .planname { font-size:16px; font-weight:800; letter-spacing:2px; text-transform:uppercase; color:#fff; }
+  .price-card.premium .planname { color:#a78bfa; }
+  .price-card .price { font-size:38px; font-weight:800; margin:12px 0 4px; color:#fff; }
+  .price-card.premium .price { color:#c4b5fd; }
   .price-card ul { list-style:none; padding:0; margin:20px 0 26px; text-align:left; }
-  .price-card li { padding:8px 0; border-bottom:1px solid rgba(255,255,255,.07); color:#d8e4ee; font-size:16px; }
-  .price-card li:before { content:"✓ "; color:#d4af37; font-weight:800; }
+  .price-card li { padding:8px 0; border-bottom:1px solid rgba(255,255,255,.06); color:#d8e0ef; font-size:15.5px; }
+  .price-card li:before { content:"✓ "; color:#a78bfa; font-weight:800; }
   .price-card .ribbon { position:absolute; top:-14px; left:50%; transform:translateX(-50%);
-                background:linear-gradient(180deg,#e8c95a,#c9a227); color:#111; font-weight:800;
-                font-family:'Orbitron',sans-serif; font-size:12px; padding:5px 16px; border-radius:20px;
-                letter-spacing:1px; white-space:nowrap; box-shadow:0 0 16px rgba(212,175,55,.45); }
-  .faq details { background:linear-gradient(160deg, rgba(20,30,48,.6), rgba(8,12,22,.85));
-                 border:1px solid rgba(53,211,247,.25); border-radius:12px;
+                background:linear-gradient(135deg,#7c5cff,#4f46e5); color:#fff; font-weight:800;
+                font-size:12px; padding:5px 16px; border-radius:20px;
+                letter-spacing:1px; white-space:nowrap; }
+  .faq details { background:linear-gradient(165deg, #141b2d, #101625);
+                 border:1px solid #26314d; border-radius:12px;
                  padding:16px 20px; margin-bottom:12px; }
-  .faq summary { font-family:'Orbitron',sans-serif; font-size:15px; color:#eaf6ff; cursor:pointer; letter-spacing:.4px; }
-  .faq p { color:#a9bfd2; font-size:15.5px; line-height:1.55; margin:10px 0 0; }
+  .faq summary { font-size:15px; color:#eef2fb; cursor:pointer; letter-spacing:.3px; font-weight:600; }
+  .faq p { color:#9fb0ca; font-size:15px; line-height:1.55; margin:10px 0 0; }
   /* Stat cards (admin + dashboard strips) */
-  .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:16px; margin-bottom:26px; }
-  .stat { background:linear-gradient(160deg, rgba(20,30,48,.66), rgba(8,12,22,.88));
-          border:1px solid rgba(53,211,247,.26); border-radius:14px; padding:22px; text-align:center;
-          box-shadow:0 0 16px rgba(53,211,247,.05); }
-  .stat .num { font-family:'Orbitron',sans-serif; font-size:34px; font-weight:800; color:#d4af37;
-               line-height:1.1; text-shadow:0 0 16px rgba(212,175,55,.35); }
-  .stat .lbl { color:#8fa3b8; font-size:13.5px; text-transform:uppercase; letter-spacing:1px; margin-top:4px; }
-  .pbar { height:12px; background:rgba(255,255,255,.07); border:1px solid rgba(212,175,55,.4);
+  .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:16px; margin-bottom:24px; }
+  .stat { background:linear-gradient(165deg, #141b2d, #101625);
+          border:1px solid #26314d; border-radius:14px; padding:22px; text-align:center;
+          box-shadow:0 8px 22px rgba(0,0,0,.35); }
+  .stat .num { font-size:32px; font-weight:800; color:#a78bfa; line-height:1.1; }
+  .stat .lbl { color:#8494b3; font-size:12.5px; text-transform:uppercase; letter-spacing:1px; margin-top:4px; }
+  .pbar { height:12px; background:rgba(255,255,255,.06); border:1px solid rgba(124,92,255,.4);
           border-radius:8px; overflow:hidden; margin-top:10px; }
-  .pbar > div { height:100%; background:linear-gradient(90deg,#c9a227,#e8c95a);
-                box-shadow:0 0 14px rgba(212,175,55,.6); }
-  .keybox { background:#020409; border:1px solid rgba(212,175,55,.6); border-radius:10px; padding:16px 18px;
-            font-family:Consolas, monospace; font-size:16.5px; line-height:1.9; color:#4ade80;
+  .pbar > div { height:100%; background:linear-gradient(90deg,#4f46e5,#7c5cff); }
+  .keybox { background:#05080f; border:1px solid rgba(124,92,255,.55); border-radius:10px; padding:16px 18px;
+            font-family:Consolas, monospace; font-size:16px; line-height:1.9; color:#34d399;
             white-space:pre-wrap; word-wrap:break-word; }
-  code.key { font-family:Consolas, monospace; background:#020409; padding:2px 8px; border-radius:6px; color:#4ade80; }
+  code.key { font-family:Consolas, monospace; background:#05080f; padding:2px 8px; border-radius:6px; color:#34d399; }
   /* Dashboard premium plan boxes */
-  .planbox { flex:1; min-width:180px; background:rgba(10,16,28,.66); border:1.5px solid rgba(212,175,55,.6);
-             border-radius:12px; padding:18px; text-align:center; box-shadow:0 0 16px rgba(212,175,55,.12); }
-  .planbox .pname { font-family:'Orbitron',sans-serif; font-weight:800; letter-spacing:1.5px; font-size:13px; color:#d4af37; }
-  .planbox .pprice { font-family:'Orbitron',sans-serif; font-size:30px; font-weight:800; margin:8px 0; color:#fff; }
+  .planbox { flex:1; min-width:180px; background:rgba(11,15,23,.6); border:1.5px solid rgba(124,92,255,.55);
+             border-radius:12px; padding:18px; text-align:center; }
+  .planbox .pname { font-weight:800; letter-spacing:1.5px; font-size:12.5px; color:#a78bfa; }
+  .planbox .pprice { font-size:29px; font-weight:800; margin:8px 0; color:#fff; }
   /* Drag & drop upload zone */
-  .dropzone { border:2px dashed rgba(53,211,247,.45); border-radius:14px; padding:30px 18px;
-              text-align:center; cursor:pointer; background:rgba(53,211,247,.04);
-              transition:border-color .15s ease, background .15s ease, box-shadow .15s ease;
+  .dropzone { border:2px dashed rgba(124,92,255,.45); border-radius:14px; padding:30px 18px;
+              text-align:center; cursor:pointer; background:rgba(124,92,255,.04);
+              transition:border-color .15s ease, background .15s ease;
               margin:7px 0 16px; }
-  .dropzone:hover { border-color:rgba(212,175,55,.75); background:rgba(212,175,55,.05); }
-  .dropzone.dragover { border-color:#35d3f7; background:rgba(53,211,247,.12);
-              box-shadow:0 0 24px rgba(53,211,247,.35), inset 0 0 24px rgba(53,211,247,.08); }
+  .dropzone:hover { border-color:rgba(167,139,250,.8); background:rgba(124,92,255,.06); }
+  .dropzone.dragover { border-color:#7c5cff; background:rgba(124,92,255,.13); }
   .dropzone .dz-icon { font-size:38px; }
-  .dropzone .dz-title { font-family:'Orbitron',sans-serif; color:#eaf6ff; font-size:16.5px; letter-spacing:1px; margin-top:6px; }
-  .dropzone .dz-sub { color:#8fa3b8; font-size:14.5px; margin-top:6px; }
-  .dropzone .dz-file { margin-top:12px; color:#35d3f7; font-weight:700; font-size:16px; word-break:break-all; }
+  .dropzone .dz-title { color:#eef2fb; font-size:16px; letter-spacing:.5px; margin-top:6px; font-weight:700; }
+  .dropzone .dz-sub { color:#8494b3; font-size:14px; margin-top:6px; }
+  .dropzone .dz-file { margin-top:12px; color:#a78bfa; font-weight:700; font-size:15.5px; word-break:break-all; }
   .dropzone input[type=file] { display:none; }
   /* Dashboard two-column layout */
-  .dash-grid { display:grid; grid-template-columns:1fr; gap:26px; align-items:start; }
+  .dash-grid { display:grid; grid-template-columns:1fr; gap:24px; align-items:start; }
   .dash-grid .card { margin-bottom:0; }
   @media (min-width:980px) { .dash-grid { grid-template-columns:1.45fr 1fr; } }
-  @media (max-width:640px) { .hero h1 { font-size:34px; } .hero { padding:44px 16px 36px; }
-                             header { padding:12px 14px; } header .logo { font-size:19px; } }
+  /* v6 additions */
+  .prem-badge { background:linear-gradient(135deg,#7c5cff,#4f46e5); color:#fff; padding:3px 10px;
+                border-radius:20px; font-size:11px; font-weight:700; letter-spacing:.5px; }
+  .locked-card { text-align:center; padding:44px 26px; }
+  .locked-card .lock { font-size:44px; margin-bottom:10px; }
+  .wa-float { position:fixed; right:20px; bottom:20px; z-index:99; width:56px; height:56px;
+              border-radius:50%; background:#22c55e; color:#fff; font-size:27px;
+              display:flex; align-items:center; justify-content:center; text-decoration:none;
+              box-shadow:0 8px 24px rgba(0,0,0,.5); }
+  .wa-float:hover { filter:brightness(1.1); }
+  .editor-layout { display:grid; grid-template-columns:250px 1fr; gap:0; border:1px solid #26314d;
+                   border-radius:14px; overflow:hidden; background:#0a0f1a; }
+  .filetree { border-right:1px solid #26314d; padding:14px; max-height:74vh; overflow:auto;
+              font-size:14px; background:#0d1322; }
+  .filetree .fitem { padding:6px 9px; border-radius:8px; cursor:pointer; color:#c9d4ea;
+                     white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .filetree .fitem:hover { background:rgba(124,92,255,.12); }
+  .filetree .fitem.active { background:rgba(124,92,255,.22); color:#fff; }
+  .filetree .ffolder { color:#a78bfa; font-weight:700; cursor:default; }
+  .editor-main { display:flex; flex-direction:column; min-width:0; }
+  .editor-toolbar { display:flex; gap:8px; flex-wrap:wrap; align-items:center; padding:10px 12px;
+                    border-bottom:1px solid #26314d; background:#0d1322; }
+  #monaco { height:56vh; min-height:340px; }
+  .preview-wrap { border:1px solid #26314d; border-radius:14px; overflow:hidden; background:#fff; }
+  .preview-wrap iframe { width:100%; height:52vh; border:0; display:block; }
+  .act-list { list-style:none; padding:0; margin:0; }
+  .act-list li { padding:9px 2px; border-bottom:1px solid rgba(255,255,255,.06); font-size:14.5px; }
+  .act-list .when { color:#8494b3; font-size:12.5px; }
+  .tpl-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:18px; }
+  .tpl-card { border:1px solid #26314d; border-radius:14px; overflow:hidden; background:#101625; }
+  .tpl-card .tpl-head { padding:30px 18px; text-align:center; font-size:34px;
+                        background:linear-gradient(150deg, rgba(124,92,255,.28), rgba(79,70,229,.1)); }
+  .tpl-card .tpl-body { padding:16px 18px; }
+  .qr-img { border-radius:10px; background:#fff; padding:6px; }
+  @media (max-width:820px) { .editor-layout { grid-template-columns:1fr; }
+    .filetree { border-right:0; border-bottom:1px solid #26314d; max-height:200px; } }
+  @media (max-width:640px) { .hero h1 { font-size:33px; } .hero { padding:44px 16px 36px; }
+                             header { padding:12px 14px; } header .logo { font-size:18px; } }
 </style>
 """
 
 FOOTER = """<footer><b>MR X BOT HOSTING</b> — One panel. Unlimited bots.<br>
-<span style="font-size:12.5px">Run your Telegram bots 24/7 from one simple panel.</span></footer>"""
+<span style="font-size:12.5px">Run your Telegram bots 24/7 from one simple panel.</span></footer><a class="wa-float" target="_blank" rel="noopener" href="https://wa.me/{{ settings.whatsapp }}" title="WhatsApp Support">💬</a>"""
 
 
 
@@ -1292,10 +1377,10 @@ LANDING_HTML = """<!doctype html><html><head><meta charset="utf-8">
   <p class="sub">Upload your bot file, paste the token, press Start. Your Telegram
   bots run 24/7 from one clean, powerful panel — no server skills needed.</p>
   <div class="cta">
-    <a class="btn" href="{{ url_for('register') }}">Start Free — 2 Bots</a>
+    <a class="btn" href="{{ url_for('register') }}">Start Free — 1 Bot · 24 Hours</a>
     <a class="btn ghost" href="{{ url_for('login') }}">Login to Panel</a>
   </div>
-  <p class="muted" style="margin-top:18px">Free forever plan · No card needed · Premium unlocks unlimited bots</p>
+  <p class="muted" style="margin-top:18px">Free: 1 bot for 24 hours · No card needed · Premium unlocks everything</p>
 </div>
 
 <div class="section" style="padding-top:0">
@@ -1320,9 +1405,9 @@ LANDING_HTML = """<!doctype html><html><head><meta charset="utf-8">
     <div class="feature"><div class="icon">📱</div><h3>Works on Your Phone</h3>
       <p>The whole panel is big, clean and mobile-friendly. Manage bots from anywhere.</p></div>
     <div class="feature"><div class="icon">♾️</div><h3>Scales With You</h3>
-      <p>Start free with 2 bots. Redeem a Premium key and host unlimited bots in the same panel.</p></div>
+      <p>Start free with 1 bot that runs for 24 hours. Redeem a Premium key and host unlimited bots in the same panel.</p></div>
     <div class="feature"><div class="icon">🌐</div><h3>Website Hosting</h3>
-      <p>Now host static websites too: upload a .zip of your site (or a single .html file) and it goes live at its own link, like your-name under /s/. Free plan includes 1 website — the same Premium key unlocks <b>unlimited bots AND unlimited websites</b>.</p></div>
+      <p>Now host static websites too: upload a .zip of your site (or a single .html file) and it goes live at its own link, like your-name under /s/. Websites are a Premium feature — the same Premium key unlocks <b>unlimited bots AND unlimited websites</b>, plus a built-in VS Code-style editor.</p></div>
   </div>
 </div>
 
@@ -1334,7 +1419,7 @@ LANDING_HTML = """<!doctype html><html><head><meta charset="utf-8">
       <div class="price">Rs. 0</div>
       <div class="muted">forever</div>
       <ul>
-        <li>Up to 2 bots</li>
+        <li>1 bot — runs for 24 hours</li>
         <li>1 hosted website</li>
         <li>Start / stop / restart</li>
         <li>Live logs</li>
@@ -1422,7 +1507,7 @@ LOGIN_HTML = """<!doctype html><html><head><meta charset="utf-8">
   <input type="password" name="password" required autocomplete="current-password">
   <button type="submit" style="width:100%; padding:13px">Login</button>
 </form>
-<p class="tagline">No account yet? <a href="{{ url_for('register') }}" style="color:#d4af37">Register free</a></p>
+<p class="tagline">No account yet? <a href="{{ url_for('register') }}" style="color:#a78bfa">Register free</a></p>
 <p class="muted" style="text-align:center">Admin? Log in with username <b>admin</b> and the panel password.</p>
 </div></div></main>
 """ + FOOTER + """</body></html>"""
@@ -1446,8 +1531,8 @@ REGISTER_HTML = """<!doctype html><html><head><meta charset="utf-8">
   <button type="submit" style="width:100%; padding:13px">Register — Free Plan</button>
 </form>
 {% endif %}
-<p class="tagline">Already registered? <a href="{{ url_for('login') }}" style="color:#d4af37">Login</a></p>
-<p class="muted" style="text-align:center">Free plan includes 2 bots. Premium = unlimited, with a license key.</p>
+<p class="tagline">Already registered? <a href="{{ url_for('login') }}" style="color:#a78bfa">Login</a></p>
+<p class="muted" style="text-align:center">Free plan: 1 bot for 24 hours. Premium = unlimited, with a license key.</p>
 </div></div></main>
 """ + FOOTER + """</body></html>"""
 
@@ -1458,6 +1543,7 @@ REDEEM_HTML = """<!doctype html><html><head><meta charset="utf-8">
 <nav><a class="ghost" href="{{ url_for('dashboard') }}">← Dashboard</a>
 <a class="ghost" href="{{ url_for('my_keys') }}">🎟️ My Keys</a>
 <a class="ghost" href="{{ url_for('profile') }}">👤 Profile</a>
+<a class="ghost" href="{{ url_for('help_page') }}">❓ Help</a>
 <a class="ghost" target="_blank" rel="noopener" href="https://wa.me/{{ settings.whatsapp }}">💬 Support</a>
 <a href="{{ url_for('logout') }}">Logout</a></nav></header>
 <main><div class="wrap"><div class="card" style="max-width:560px;margin:0 auto">
@@ -1487,6 +1573,7 @@ USER_HEADER = """<header><div class="logo">MR X BOT HOSTING</div>
 <a class="ghost" href="{{ url_for('tickets') }}">🎫 Tickets</a>
 <a class="ghost" href="{{ url_for('notifications') }}">🔔{% if notif_unread %} ({{ notif_unread }}){% endif %}</a>
 <a class="ghost" href="{{ url_for('profile') }}">👤 Profile</a>
+<a class="ghost" href="{{ url_for('help_page') }}">❓ Help</a>
 <a class="ghost" href="{{ url_for('redeem') }}">💎 Redeem Key</a>
 <a class="ghost" target="_blank" rel="noopener" href="https://wa.me/{{ settings.whatsapp }}">💬 Support</a>
 <a href="{{ url_for('logout') }}">Logout</a>
@@ -1517,6 +1604,7 @@ DASH_HTML = """<!doctype html><html><head><meta charset="utf-8">
   <div class="stat"><div class="num">{{ stats.running }}</div><div class="lbl">Running</div></div>
   <div class="stat"><div class="num">{{ plan }}</div><div class="lbl">Current Plan</div></div>
   <div class="stat"><div class="num">{{ days_left if plan == 'Premium' else '—' }}</div><div class="lbl">Premium Days Left</div></div>
+  <div class="stat"><div class="num">{{ stats.sites }}</div><div class="lbl">My Websites</div></div>
 </div>
 {% if plan == 'Premium' %}
 <div class="card" style="padding:18px 26px">
@@ -1555,12 +1643,22 @@ DASH_HTML = """<!doctype html><html><head><meta charset="utf-8">
 <p class="muted" style="margin-bottom:0">Already bought a key? Open <b>Redeem Key</b> in the menu and enter it — Premium activates instantly.</p>
 </div>
 
+{% if activity %}
+<div class="card">
+<h2>🕘 Recent Activity</h2>
+<ul class="act-list">
+{% for a in activity %}<li>{{ a.text|e }} <span class="when">· {{ a.when }}</span></li>{% endfor %}
+</ul>
+</div>
+{% endif %}
+
 <div class="dash-grid">
 <div class="card">
 <h2>My Bots ({{ bots|length }})</h2>
 {% if bots %}
 <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px">
   <input type="text" id="botsearch" placeholder="🔎 Search my bots by name…" style="flex:1;min-width:180px;margin:0">
+  <select id="botsort" style="width:auto;margin:0"><option value="">Sort…</option><option value="name">Name A–Z</option><option value="status">Status</option></select>
   <form class="inline" method="post" action="{{ url_for('start_all') }}"><button type="submit">▶ Start all</button></form>
   <form class="inline" method="post" action="{{ url_for('stop_all') }}"><button class="grey" type="submit">⏹ Stop all</button></form>
 </div>
@@ -1568,9 +1666,9 @@ DASH_HTML = """<!doctype html><html><head><meta charset="utf-8">
 <table>
 <tr><th>Name</th><th>Status</th><th>Uptime</th><th>Memory</th><th>Restarts</th><th>Token</th><th>Auto-restart</th><th>Actions</th></tr>
 {% for b in bots %}
-<tr class="botrow" data-name="{{ b.name|lower|e }}">
+<tr class="botrow" data-name="{{ b.name|lower|e }}" data-status="{{ b.status }}">
   <td><b>{{ b.name|e }}</b><br><span class="muted">{{ b.file|e }}</span>{% if b.notes %}<br><span class="muted">📝 {{ b.notes|e }}</span>{% endif %}</td>
-  <td><span class="badge {{ b.status }}">{{ b.status }}</span></td>
+  <td>{% if b.free_expired %}<span class="badge expired">expired</span><br><span class="muted">Expired — go Premium</span>{% elif b.free_left %}<span class="badge {{ b.status }}">{{ b.status }}</span><br><span class="muted">Free time left: {{ b.free_left }}</span>{% else %}<span class="badge {{ b.status }}">{{ b.status }}</span>{% endif %}</td>
   <td>{{ b.uptime }}<br><span class="muted">uptime {{ b.uptime_pct }}%</span></td>
   <td>{{ b.memory }}</td>
   <td>{{ b.restart_count }}<br><span class="muted">crashes: {{ b.crash_count }}</span>{% if b.last_crash %}<br><span class="muted">last crash: {{ b.last_crash }}</span>{% endif %}</td>
@@ -1608,6 +1706,7 @@ DASH_HTML = """<!doctype html><html><head><meta charset="utf-8">
 
 <div class="card">
 <h2>Add a Bot</h2>
+{% if plan == 'Free' %}<div class="announce" style="margin-bottom:16px">🆓 Free plan: <b>1 bot</b> that runs for <b>24 hours</b> — then it stops automatically. Premium = unlimited bots, running 24/7.</div>{% endif %}
 {% if at_limit %}
 <div class="err">{{ limit_msg }}</div>
 {% endif %}
@@ -1640,6 +1739,22 @@ Keep each bot's token separate — one token per bot, pasted only here.</p>
     document.querySelectorAll('.botrow').forEach(function(r){
       r.style.display = (r.getAttribute('data-name') || '').indexOf(q) >= 0 ? '' : 'none';
     });
+  });
+})();
+// Bot sort: reorder rows by name or status.
+(function(){
+  var sel = document.getElementById('botsort');
+  if (!sel) return;
+  sel.addEventListener('change', function(){
+    var rows = Array.prototype.slice.call(document.querySelectorAll('.botrow'));
+    if (!rows.length) return;
+    var tbody = rows[0].parentNode;
+    rows.sort(function(a, b){
+      if (sel.value === 'name') return (a.getAttribute('data-name')||'').localeCompare(b.getAttribute('data-name')||'');
+      if (sel.value === 'status') return (a.getAttribute('data-status')||'').localeCompare(b.getAttribute('data-status')||'');
+      return 0;
+    });
+    rows.forEach(function(r){ tbody.appendChild(r); });
   });
 })();
 // Refresh the bot list every 15s, but NEVER while the Add Bot form is in use
@@ -1897,10 +2012,10 @@ ADMIN_BOTS_HTML = """<!doctype html><html><head><meta charset="utf-8">
 <table>
 <tr><th>Bot</th><th>Owner</th><th>Status</th><th>Uptime</th><th>Memory</th><th>Restarts</th><th>Token</th><th>Auto-restart</th><th>Actions</th></tr>
 {% for b in bots %}
-<tr class="botrow" data-name="{{ b.name|lower|e }}">
+<tr class="botrow" data-name="{{ b.name|lower|e }}" data-status="{{ b.status }}">
   <td><b>{{ b.name|e }}</b><br><span class="muted">{{ b.file|e }}</span>{% if b.notes %}<br><span class="muted">📝 {{ b.notes|e }}</span>{% endif %}</td>
   <td>{{ b.owner_name|e }}</td>
-  <td><span class="badge {{ b.status }}">{{ b.status }}</span></td>
+  <td>{% if b.free_expired %}<span class="badge expired">expired</span><br><span class="muted">Expired — go Premium</span>{% elif b.free_left %}<span class="badge {{ b.status }}">{{ b.status }}</span><br><span class="muted">Free time left: {{ b.free_left }}</span>{% else %}<span class="badge {{ b.status }}">{{ b.status }}</span>{% endif %}</td>
   <td>{{ b.uptime }}<br><span class="muted">uptime {{ b.uptime_pct }}%</span></td>
   <td>{{ b.memory }}</td>
   <td>{{ b.restart_count }}<br><span class="muted">crashes: {{ b.crash_count }}</span>{% if b.last_crash %}<br><span class="muted">last crash: {{ b.last_crash }}</span>{% endif %}</td>
@@ -2165,50 +2280,84 @@ WEBSITES_HTML = """<!doctype html><html><head><meta charset="utf-8">
 <title>My Websites — MR X Bot Hosting</title>""" + CSS + """</head><body>
 """ + USER_HEADER + """
 <main><div class="wrap">
-<h2 style="font-size:26px">🌐 My Websites ({{ sites|length }} / {{ limit_label }})</h2>
+<h2 style="font-size:26px">🌐 My Websites ({{ sites|length }} / {{ limit_label }}) {% if not premium %}<span class="prem-badge">PREMIUM</span>{% endif %}</h2>
 {% if flash %}<div class="{{ 'okmsg' if flash.kind == 'ok' else 'err' }}">{{ flash.msg }}</div>{% endif %}
 
+{% if not premium %}
+<div class="card locked-card">
+  <div class="lock">🔒</div>
+  <h2>Website Hosting is a <span class="prem-badge">PREMIUM</span> feature</h2>
+  <p class="muted" style="font-size:16px">Free accounts include <b style="color:#eee">1 bot that runs
+  for 24 hours</b>. Premium unlocks unlimited websites with a built-in VS Code-style
+  editor, live preview, one-click deploy and ready-made templates.</p>
+  <p style="margin:22px 0 6px"><a class="btn" style="padding:13px 30px;font-size:15.5px"
+     href="{{ url_for('dashboard') }}">💎 See Premium Plans</a></p>
+  <p class="muted">Keys from Rs. {{ settings.price_2 }} · activate instantly</p>
+</div>
+{% else %}
 <div class="card">
 <h2>Create a Website</h2>
 <p class="muted" style="margin-top:0">Pick a unique name — your site goes live at
 <b style="color:#eee">/s/your-name/</b>. Names are 3–30 characters: lowercase letters,
-numbers and hyphens only, starting and ending with a letter or number.</p>
-{% if at_limit %}
-<div class="err">{% if plan == 'Premium' %}Website limit reached ({{ limit_label }}).{% else %}Free plan includes <b>1 website</b> — redeem a Premium key for <b>unlimited websites and bots</b>.{% endif %}</div>
-{% endif %}
+numbers and hyphens only, starting and ending with a letter or number.
+Or start from a <a href="{{ url_for('site_templates_page') }}">🎨 ready-made template</a>.</p>
 <form method="post" action="{{ url_for('create_site') }}">
   <label>Site name</label>
   <input type="text" name="sitename" placeholder="e.g. test-shop" maxlength="30"
          pattern="[a-z0-9][a-z0-9-]{1,28}[a-z0-9]" required>
-  <button type="submit" style="padding:12px 26px" {% if at_limit %}disabled{% endif %}>Create Website</button>
+  <button type="submit" style="padding:12px 26px">Create Website</button>
 </form>
-<p class="muted" style="margin-bottom:0">After creating, upload your files below: a <b>.zip</b> of the
-whole site (with index.html inside) or a single <b>.html</b> file, which becomes your homepage.
-Static sites only (HTML / CSS / JS / images) — up to 50 MB per site.</p>
+<p class="muted" style="margin-bottom:0">After creating, open the <b style="color:#eee">Code Editor</b>
+to write your site right here in the panel (no files needed), or upload a
+<b>.zip</b> of the whole site / a single <b>.html</b> below. Static sites only
+(HTML / CSS / JS / images) — up to 50 MB per site.</p>
 </div>
+{% endif %}
 
 <div class="card">
 <h2>My Websites</h2>
 {% if sites %}
+<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px">
+  <input type="text" id="sitesearch" placeholder="🔎 Search my websites…" style="flex:1;min-width:180px;margin:0">
+  <select id="sitesort" style="width:auto;margin:0">
+    <option value="">Sort…</option>
+    <option value="name">Name A–Z</option>
+    <option value="newest">Newest first</option>
+    <option value="size">Biggest first</option>
+  </select>
+</div>
 <div class="tablewrap">
 <table>
-<tr><th>Site</th><th>Live URL</th><th>Files</th><th>Size</th><th>Created</th><th>Upload / Replace Files</th><th>Actions</th></tr>
+<tr><th>Site</th><th>Live URL</th><th>Files</th><th>Size</th><th>Created</th><th>QR</th><th>Upload / Replace</th><th>Actions</th></tr>
 {% for s in sites %}
-<tr>
+<tr class="siterow" data-name="{{ s.name|lower|e }}" data-created="{{ s.created or 0 }}" data-size="{{ s.size or 0 }}">
   <td><b>{{ s.name|e }}</b></td>
-  <td><a href="{{ s.url }}" target="_blank" rel="noopener">{{ s.url }}</a></td>
+  <td><a href="{{ s.url }}" target="_blank" rel="noopener">{{ s.url }}</a>
+      <button class="grey copylink" type="button" data-url="{{ request.host_url }}s/{{ s.name }}/" style="padding:5px 10px">📋 Copy Link</button></td>
   <td>{{ s.files }}</td>
   <td>{{ s.size_label }}</td>
   <td>{{ s.created_label }}</td>
+  <td><img class="qr-img" width="76" height="76" alt="QR code for {{ s.name|e }}"
+       src="https://api.qrserver.com/v1/create-qr-code/?size=120x120&data={{ (request.host_url ~ 's/' ~ s.name ~ '/')|urlencode }}"></td>
   <td>
+    {% if premium %}
     <form method="post" enctype="multipart/form-data"
           action="{{ url_for('upload_site', sitename=s.name) }}" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
       <input type="file" name="sitefile" accept=".zip,.html" required style="margin:0">
       <button class="grey" type="submit">Upload</button>
     </form>
+    {% else %}<span class="prem-badge">PREMIUM</span>{% endif %}
   </td>
   <td>
     <a class="btn grey" href="{{ s.url }}" target="_blank" rel="noopener">Visit</a>
+    {% if premium %}
+    <a class="btn" href="{{ url_for('site_editor', sitename=s.name) }}">🧑‍💻 Editor</a>
+    <a class="btn grey" href="{{ url_for('site_download', sitename=s.name) }}">⬇ Backup ZIP</a>
+    <form class="inline" method="post" action="{{ url_for('site_clone', sitename=s.name) }}"
+          onsubmit="var n=prompt('Clone {{ s.name|e }} as (new site name):'); if(!n){return false;} this.newname.value=n;">
+      <input type="hidden" name="newname" value="">
+      <button class="grey" type="submit">⧉ Clone</button></form>
+    {% endif %}
     <form class="inline" method="post" action="{{ url_for('delete_site', sitename=s.name) }}"
           onsubmit="return confirm('Delete this website and all its files?')">
       <button class="red">Delete</button></form>
@@ -2218,12 +2367,50 @@ Static sites only (HTML / CSS / JS / images) — up to 50 MB per site.</p>
 </table>
 </div>
 {% else %}
-<p class="muted">No websites yet. Create your first one above.</p>
+<p class="muted">No websites yet.{% if premium %} Create your first one above.{% endif %}</p>
 {% endif %}
 </div>
 
 </div></main>
-""" + FOOTER + """</body></html>"""
+""" + FOOTER + """
+<script>
+(function(){
+  var q = document.getElementById('sitesearch');
+  if (q) q.addEventListener('input', function(){
+    var v = q.value.toLowerCase();
+    document.querySelectorAll('.siterow').forEach(function(r){
+      r.style.display = (r.getAttribute('data-name') || '').indexOf(v) >= 0 ? '' : 'none';
+    });
+  });
+  var sel = document.getElementById('sitesort');
+  if (sel) sel.addEventListener('change', function(){
+    var rows = Array.prototype.slice.call(document.querySelectorAll('.siterow'));
+    if (!rows.length) return;
+    var tbody = rows[0].parentNode;
+    rows.sort(function(a, b){
+      if (sel.value === 'name') return (a.getAttribute('data-name')||'').localeCompare(b.getAttribute('data-name')||'');
+      if (sel.value === 'newest') return (+b.getAttribute('data-created')||0) - (+a.getAttribute('data-created')||0);
+      if (sel.value === 'size') return (+b.getAttribute('data-size')||0) - (+a.getAttribute('data-size')||0);
+      return 0;
+    });
+    rows.forEach(function(r){ tbody.appendChild(r); });
+  });
+  document.querySelectorAll('.copylink').forEach(function(btn){
+    btn.addEventListener('click', function(){
+      var url = btn.getAttribute('data-url');
+      function done(){ var old = btn.textContent; btn.textContent = '✅ Copied!'; setTimeout(function(){ btn.textContent = old; }, 1800); }
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(url).then(done, done);
+      } else {
+        var ta = document.createElement('textarea'); ta.value = url; document.body.appendChild(ta);
+        ta.select(); try { document.execCommand('copy'); } catch(e) {} document.body.removeChild(ta); done();
+      }
+    });
+  });
+})();
+</script>
+</body></html>
+"""
 
 ADMIN_SITES_HTML = """<!doctype html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -2268,7 +2455,7 @@ SITE_MSG_HTML = """<!doctype html><html><head><meta charset="utf-8">
 <main><div class="wrap center"><div class="card" style="text-align:center">
 <h2>{{ title }}</h2>
 <p class="muted">{{ msg }}</p>
-<p class="muted" style="font-size:13px;margin-bottom:0">Hosted by <b style="color:#d4af37">MR X BOT HOSTING</b></p>
+<p class="muted" style="font-size:13px;margin-bottom:0">Hosted by <b style="color:#a78bfa">MR X BOT HOSTING</b></p>
 </div></div></main>
 </body></html>"""
 
@@ -2457,7 +2644,7 @@ def register():
             session.pop("pending_ref", None)
             session.clear()
             session["user_id"] = user["id"]
-            flash("Welcome to MR X Bot Hosting! Your Free plan is active — add up to 2 bots.")
+            flash("Welcome to MR X Bot Hosting! Your Free plan is active — add 1 bot; it runs for 24 hours.")
             return redirect(url_for("dashboard"))
     return render_template_string(REGISTER_HTML, error=error, closed=False,
                                   name=name, username=username, email=email)
@@ -2501,6 +2688,7 @@ def login():
                     save_users(data)
                 session.clear()
                 session["user_id"] = user["id"]
+                log_activity(user["id"], "🔐 Logged in")
                 return redirect(url_for("dashboard"))
     return render_template_string(LOGIN_HTML, error=error, flash=pop_flash())
 
@@ -2527,6 +2715,15 @@ def _dash_context(user):
         b["last_crash"] = (fmt_datetime(bot.get("last_crash"))
                            if bot.get("last_crash") else "")
         b["notes"] = bot.get("notes") or ""
+        _fe = int(bot.get("free_expires") or 0)
+        b["free_expired"] = bool(_fe) and not user_is_premium(user) \
+            and int(time.time()) > _fe
+        b["free_left"] = ""
+        if _fe and not b["free_expired"] and not user_is_premium(user):
+            _left = _fe - int(time.time())
+            b["free_left"] = "%dh %dm" % (_left // 3600, (_left % 3600) // 60)
+        if b["free_expired"]:
+            b["status"] = "expired"
         bots.append(b)
     limit = user_bot_limit(user)
     at_limit = len(bots) >= limit
@@ -2553,9 +2750,11 @@ def _dash_context(user):
         "at_limit": at_limit,
         "limit_msg": limit_msg,
         "stats": {"total": len(bots),
-                  "running": sum(1 for b in bots if b["status"] == "running")},
+                  "running": sum(1 for b in bots if b["status"] == "running"),
+                  "sites": len(user_sites(user["id"]))},
         "days_left": days_left,
         "bar_pct": bar_pct,
+        "activity": get_activity(user["id"], 10),
         "flash": pop_flash(),
     }
 
@@ -2669,6 +2868,9 @@ def add_bot():
             "created": int(time.time()),
         })
         save_db(db)
+    if owner and not user_is_premium(get_user(owner)):
+        update_bot(bot_id, free_expires=int(time.time()) + 86400)
+    log_activity(owner, "🤖 Added bot '%s'" % name)
     _log_line(bot_id, "[panel] bot '%s' added (%s)" % (name, entry_rel))
     if is_zip:
         _log_line(bot_id, "[panel] ZIP project extracted; entry file: %s" % entry_rel)
@@ -2683,7 +2885,16 @@ def start(bot_id):
     bot = get_bot(bot_id)
     if not can_access_bot(bot):
         abort(404)
+    if not is_admin():
+        owner = get_user(bot.get("owner"))
+        if owner and not user_is_premium(owner) \
+                and bot.get("free_expires") \
+                and int(time.time()) > int(bot["free_expires"]):
+            flash("⏰ This bot's free 24 hours are over — redeem a Premium "
+                  "key to run it again.", "err")
+            return redirect(url_for("dashboard"))
     start_bot(bot_id)
+    log_activity(bot.get("owner"), "▶ Started bot '%s'" % bot["name"])
     return _after_action()
 
 
@@ -2694,6 +2905,7 @@ def stop(bot_id):
     if not can_access_bot(bot):
         abort(404)
     stop_bot(bot_id)
+    log_activity(bot.get("owner"), "⏹ Stopped bot '%s'" % bot["name"])
     return _after_action()
 
 
@@ -2706,6 +2918,7 @@ def restart(bot_id):
     stop_bot(bot_id, mark_stopped=False)
     if start_bot(bot_id):
         update_bot(bot_id, restart_count=(bot.get("restart_count") or 0) + 1)
+    log_activity(bot.get("owner"), "🔄 Restarted bot '%s'" % bot["name"])
     return _after_action()
 
 
@@ -2715,6 +2928,7 @@ def delete(bot_id):
     bot = get_bot(bot_id)
     if not can_access_bot(bot):
         abort(404)
+    log_activity(bot.get("owner"), "🗑 Deleted bot '%s'" % bot["name"])
     delete_bot_everywhere(bot_id)
     flash("Bot deleted.")
     return _after_action()
@@ -2906,7 +3120,7 @@ def websites():
     return render_template_string(
         WEBSITES_HTML, user=user, sites=rows, plan=user_plan_name(user),
         limit=limit, limit_label="Unlimited" if premium else str(limit),
-        at_limit=len(rows) >= limit, flash=pop_flash())
+        at_limit=len(rows) >= limit, premium=premium, flash=pop_flash())
 
 
 @app.route("/websites/create", methods=["POST"])
@@ -2931,8 +3145,9 @@ def create_site():
             if user_is_premium(user):
                 flash("Website limit reached (%d)." % limit, "err")
             else:
-                flash("Free plan includes 1 website — redeem a Premium key "
-                      "for unlimited websites (and unlimited bots).", "err")
+                flash("Websites are a Premium feature — redeem a Premium "
+                      "key for unlimited websites (and unlimited bots).",
+                      "err")
             return redirect(url_for("websites"))
         os.makedirs(site_dir(user["username"], name), exist_ok=True)
         data["sites"][name] = {
@@ -2943,6 +3158,7 @@ def create_site():
             "files": 0,
         }
         save_sites(data)
+    log_activity(user["id"], "🌐 Created website %s" % name)
     flash("Website '%s' created — now upload your files below (a .zip of "
           "the site, or a single .html)." % name)
     return redirect(url_for("websites"))
@@ -2964,6 +3180,7 @@ def upload_site(sitename):
         flash(error, "err")
         return redirect(url_for("websites"))
     _refresh_site_stats(sitename)
+    log_activity(user["id"], "⬆ Uploaded files to site %s" % sitename)
     flash("Files for '%s' updated — your website is live." % sitename)
     return redirect(url_for("websites"))
 
@@ -2975,6 +3192,7 @@ def delete_site(sitename):
     rec = get_site(sitename)
     if rec is None or rec.get("owner") != user["id"]:
         abort(404)
+    log_activity(user["id"], "🗑 Deleted website %s" % sitename)
     delete_site_everywhere(sitename)
     flash("Website '%s' deleted." % sitename)
     return redirect(url_for("websites"))
@@ -3122,6 +3340,7 @@ def bot_env(bot_id):
 
 @app.route("/bot/<bot_id>/duplicate", methods=["POST"])
 @login_required
+@premium_required
 def duplicate_bot(bot_id):
     bot = _bot_or_404(bot_id)
     if not is_admin():
@@ -3155,6 +3374,7 @@ def duplicate_bot(bot_id):
 
 @app.route("/bot/<bot_id>/download")
 @login_required
+@premium_required
 def download_bot(bot_id):
     bot = _bot_or_404(bot_id)
     bdir = bot_dir(bot_id)
@@ -4160,10 +4380,10 @@ V4_BADGE_CSS = """
   .topen { background:rgba(91,26,26,.6); color:#f87171; border-color:rgba(248,113,113,.45); }
   .tans { background:rgba(20,83,45,.6); color:#4ade80; border-color:rgba(74,222,128,.45); }
   .tclosed { background:rgba(60,70,84,.5); color:#b9cbdd; border-color:rgba(185,203,221,.3); }
-  .abar { height:14px; background:rgba(255,255,255,.06); border:1px solid rgba(53,211,247,.3);
+  .abar { height:14px; background:rgba(255,255,255,.06); border:1px solid rgba(124,92,255,.3);
           border-radius:7px; overflow:hidden; min-width:120px; }
-  .abar > div { height:100%; background:linear-gradient(90deg,#1d7ea8,#35d3f7); }
-  .abar.gold > div { background:linear-gradient(90deg,#c9a227,#e8c95a); }
+  .abar > div { height:100%; background:linear-gradient(90deg,#4f46e5,#7c5cff); }
+  .abar.gold > div { background:linear-gradient(90deg,#7c5cff,#c4b5fd); }
 </style>
 """
 
@@ -4267,9 +4487,31 @@ FILE_EDIT_HTML = """<!doctype html><html><head><meta charset="utf-8">
 Save, then restart the bot to run the new code.</p>
 <form method="post" action="{{ url_for('bot_file_save', bot_id=bot.id) }}">
   <input type="hidden" name="path" value="{{ path|e }}">
-  <textarea name="content" style="font-family:Consolas,monospace;min-height:55vh;font-size:14px">{{ content|e }}</textarea>
+  <div id="monaco" style="height:56vh;min-height:340px;border:1px solid #26314d;border-radius:10px;overflow:hidden"></div>
+  <textarea name="content" id="srctext" style="display:none">{{ content|e }}</textarea>
+  <br>
   <button type="submit" style="padding:13px 30px">💾 Save File</button>
 </form>
+<script src="https://cdn.jsdelivr.net/npm/monaco-editor@0.45.0/min/vs/loader.js"></script>
+<script>
+(function(){
+  var ta = document.getElementById('srctext');
+  var form = ta.closest('form');
+  var P = {{ path|tojson }};
+  var LANGS = {py:"python", html:"html", htm:"html", css:"css", js:"javascript",
+    json:"json", md:"markdown", txt:"plaintext", cfg:"ini", ini:"ini", xml:"xml",
+    yml:"yaml", yaml:"yaml", sh:"shell", sql:"sql", php:"php"};
+  var ext = (P.split('.').pop() || '').toLowerCase();
+  require.config({paths:{vs:'https://cdn.jsdelivr.net/npm/monaco-editor@0.45.0/min/vs'}});
+  require(['vs/editor/editor.main'], function(){
+    var ed = monaco.editor.create(document.getElementById('monaco'), {
+      value: ta.value, language: LANGS[ext] || 'plaintext', theme: 'vs-dark',
+      automaticLayout: true, fontSize: 14, minimap: {enabled: false}});
+    form.addEventListener('submit', function(){ ta.value = ed.getValue(); });
+  }, function(){ ta.style.display = 'block'; ta.style.minHeight = '55vh';
+                 ta.style.fontFamily = 'Consolas,monospace'; ta.style.fontSize = '14px'; });
+})();
+</script>
 </div>
 </div></main>
 """ + FOOTER + """</body></html>"""
@@ -4339,7 +4581,7 @@ TICKET_HTML = """<!doctype html><html><head><meta charset="utf-8">
 <div class="card">
 <h2>🎫 {{ t.subject|e }} <span class="badge t{{ t.status }}">{{ t.status }}</span></h2>
 {% for m in t.messages %}
-<div style="border-left:3px solid {{ '#d4af37' if m.sender == 'admin' else '#35d3f7' }};
+<div style="border-left:3px solid {{ '#a78bfa' if m.sender == 'admin' else '#7c5cff' }};
             padding:10px 16px;margin-bottom:14px;background:rgba(255,255,255,.03);border-radius:0 10px 10px 0">
   <div class="muted">{{ '🛠️ Support' if m.sender == 'admin' else '🧑 ' + t.username }} · {{ m.when }}</div>
   <div style="font-size:16.5px;white-space:pre-wrap">{{ m.text|e }}</div>
@@ -4748,6 +4990,7 @@ def bot_files(bot_id):
 
 @app.route("/bot/<bot_id>/files/view")
 @login_required
+@premium_required
 def bot_file_view(bot_id):
     bot = _bot_or_404(bot_id)
     rel = request.args.get("path") or ""
@@ -5477,13 +5720,640 @@ def admin_payment_delete(payment_id):
     return redirect(url_for("admin_payments"))
 
 
+
+
+# --------------------------------------------------------------------------
+# v6: activity history, premium gating, website code editor (Monaco),
+# website starter templates, site clone/download, help page.
+# --------------------------------------------------------------------------
+LOCKED_HTML = """<!doctype html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Premium Feature — MR X Bot Hosting</title>""" + CSS + """</head><body>
+""" + USER_HEADER + """
+<main><div class="wrap" style="max-width:680px">
+<div class="card locked-card">
+  <div class="lock">🔒</div>
+  <h2>{{ feature|e }} is a <span class="prem-badge">PREMIUM</span> feature</h2>
+  <p class="muted" style="font-size:16px">Free accounts include <b style="color:#eee">1 bot that
+  runs for 24 hours</b>. Premium unlocks unlimited bots, unlimited websites and
+  all 20 pro features — including this one.</p>
+  <p style="margin:22px 0 6px"><a class="btn" style="padding:13px 30px;font-size:15.5px"
+     href="{{ url_for('dashboard') }}">💎 See Premium Plans</a></p>
+  <p class="muted">Keys from Rs. {{ settings.price_2 }} · activate instantly with a key</p>
+</div>
+</div></main>
+""" + FOOTER + """</body></html>"""
+
+
+# ---------------- website editor helpers ----------------
+def _site_owned_or_404(sitename):
+    """Return (user, rec) for a site owned by the current user, else 404."""
+    user = current_user()
+    rec = get_site(sitename)
+    if user is None or rec is None or rec.get("owner") != user["id"]:
+        abort(404)
+    return user, rec
+
+
+def _safe_site_path(username, sitename, rel):
+    """Resolve rel inside the site dir; None when it escapes the site."""
+    base = os.path.realpath(site_dir(username, sitename))
+    rel = (rel or "").replace("\\", "/").lstrip("/")
+    if not rel:
+        return None
+    target = os.path.realpath(os.path.join(base, rel))
+    if target != base and not target.startswith(base + os.sep):
+        return None
+    return target
+
+
+def _list_site_files(username, sitename):
+    root = site_dir(username, sitename)
+    out = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames.sort()
+        for d in sorted(dirnames):
+            rel = os.path.relpath(os.path.join(dirpath, d), root)
+            out.append({"path": rel.replace(os.sep, "/"), "type": "dir",
+                        "size": 0})
+        for fn in sorted(filenames):
+            full = os.path.join(dirpath, fn)
+            rel = os.path.relpath(full, root)
+            try:
+                size = os.path.getsize(full)
+            except OSError:
+                size = 0
+            out.append({"path": rel.replace(os.sep, "/"), "type": "file",
+                        "size": size})
+    out.sort(key=lambda r: (r["type"] != "dir", r["path"].lower()))
+    return out
+
+
+SITE_EDITOR_HTML = """<!doctype html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Code Editor — {{ sitename|e }} — MR X Bot Hosting</title>""" + CSS + """</head><body>
+""" + USER_HEADER + """
+<main><div class="wrap" style="max-width:1240px">
+<p><a class="btn grey" href="{{ url_for('websites') }}">← My Websites</a>
+<a class="btn grey" target="_blank" rel="noopener" href="/s/{{ sitename|e }}/">🌐 Open Live Site</a></p>
+<div id="edmsg"></div>
+<div class="card" style="padding:18px">
+<h2 style="margin-bottom:6px">🧑‍💻 Code Editor — {{ sitename|e }} <span class="prem-badge">PREMIUM</span></h2>
+<p class="muted" style="margin-top:0">VS Code-style editor. Pick a file, write code,
+hit <b style="color:#eee">Save</b>, check the <b style="color:#eee">Live Preview</b>, then
+<b style="color:#eee">Deploy</b> — your site is public at <b style="color:#eee">/s/{{ sitename|e }}/</b>.
+Static hosting: HTML / CSS / JS run live; PHP / Python files can be written and
+stored but are served as plain files.</p>
+<div class="editor-layout">
+  <div class="filetree" id="filetree"><div class="muted">Loading files…</div></div>
+  <div class="editor-main">
+    <div class="editor-toolbar">
+      <b id="curfile" style="color:#fff">No file open</b>
+      <span style="flex:1"></span>
+      <button class="grey" type="button" id="btn-newfile">＋ File</button>
+      <button class="grey" type="button" id="btn-newfolder">＋ Folder</button>
+      <button class="grey" type="button" id="btn-rename">Rename</button>
+      <button class="red" type="button" id="btn-delete">Delete</button>
+      <button type="button" id="btn-save">💾 Save</button>
+      <button type="button" id="btn-deploy" style="background:linear-gradient(135deg,#16a34a,#15803d)">🚀 Deploy</button>
+    </div>
+    <div id="monaco"></div>
+  </div>
+</div>
+</div>
+
+<div class="card" style="padding:18px">
+<h2 style="margin-bottom:10px">👁️ Live Preview
+<button class="grey" type="button" id="btn-refresh" style="float:right">↻ Refresh</button></h2>
+<div class="preview-wrap"><iframe id="preview" src="{{ url_for('site_preview', sitename=sitename) }}"></iframe></div>
+<p class="muted" style="margin-bottom:0">Preview shows the last <b>saved</b> files. Save first, then refresh.</p>
+</div>
+
+</div></main>
+""" + FOOTER + """
+<script src="https://cdn.jsdelivr.net/npm/monaco-editor@0.45.0/min/vs/loader.js"></script>
+<script>
+var SITE = {{ sitename|tojson }};
+var API = "/websites/" + SITE + "/api";
+var editor = null, currentPath = null, dirty = false;
+var LANGS = {html:"html", htm:"html", css:"css", js:"javascript", mjs:"javascript",
+  json:"json", php:"php", py:"python", xml:"xml", md:"markdown", txt:"plaintext",
+  yml:"yaml", yaml:"yaml", ts:"typescript", sql:"sql", sh:"shell", java:"java",
+  c:"c", cpp:"cpp", cs:"csharp", go:"go", rb:"ruby"};
+function langFor(p){ var e = (p.split(".").pop() || "").toLowerCase(); return LANGS[e] || "plaintext"; }
+function msg(text, ok){
+  var d = document.getElementById("edmsg");
+  d.innerHTML = '<div class="' + (ok ? "okmsg" : "err") + '">' + text + '</div>';
+  setTimeout(function(){ d.innerHTML = ""; }, 4500);
+}
+function api(path, opts){
+  return fetch(API + path, opts).then(function(r){
+    return r.json().then(function(j){ if(!r.ok) throw new Error(j.error || "Request failed"); return j; });
+  });
+}
+function loadTree(){
+  api("/files").then(function(j){
+    var t = document.getElementById("filetree");
+    if (!j.files.length){ t.innerHTML = '<div class="muted">No files yet — create index.html to begin.</div>'; return; }
+    t.innerHTML = "";
+    j.files.forEach(function(f){
+      var d = document.createElement("div");
+      if (f.type === "dir"){ d.className = "fitem ffolder"; d.textContent = "📁 " + f.path; }
+      else {
+        d.className = "fitem" + (f.path === currentPath ? " active" : "");
+        d.textContent = "📄 " + f.path;
+        d.onclick = function(){ openFile(f.path); };
+      }
+      t.appendChild(d);
+    });
+  }).catch(function(e){ msg(e.message, false); });
+}
+function openFile(path){
+  if (dirty && !confirm("Unsaved changes will be lost. Open another file?")) return;
+  api("/read?path=" + encodeURIComponent(path)).then(function(j){
+    currentPath = path; dirty = false;
+    document.getElementById("curfile").textContent = path;
+    if (editor){
+      var model = monaco.editor.createModel(j.content, langFor(path));
+      editor.setModel(model);
+    }
+    loadTree();
+  }).catch(function(e){ msg(e.message, false); });
+}
+function saveFile(cb){
+  if (!editor || !currentPath){ if (cb) cb(); return; }
+  var body = new URLSearchParams({path: currentPath, content: editor.getValue()});
+  api("/save", {method:"POST", body: body}).then(function(){
+    dirty = false; msg("Saved " + currentPath, true); loadTree(); if (cb) cb();
+  }).catch(function(e){ msg(e.message, false); });
+}
+require.config({paths:{vs:"https://cdn.jsdelivr.net/npm/monaco-editor@0.45.0/min/vs"}});
+require(["vs/editor/editor.main"], function(){
+  editor = monaco.editor.create(document.getElementById("monaco"), {
+    value: "<!-- Pick a file on the left, or create a new one. -->",
+    language: "html", theme: "vs-dark", automaticLayout: true,
+    fontSize: 14, minimap: {enabled: false}
+  });
+  editor.onDidChangeModelContent(function(){ dirty = true; });
+  loadTree();
+});
+document.getElementById("btn-save").onclick = function(){ saveFile(); };
+document.getElementById("btn-deploy").onclick = function(){
+  saveFile(function(){
+    api("/deploy", {method:"POST", body: new URLSearchParams({})}).then(function(j){
+      msg("🚀 Deployed! Your site is live at " + j.url, true);
+      refreshPreview();
+    }).catch(function(e){ msg(e.message, false); });
+  });
+};
+function refreshPreview(){
+  var f = document.getElementById("preview");
+  f.src = "{{ url_for('site_preview', sitename=sitename) }}?t=" + Date.now();
+}
+document.getElementById("btn-refresh").onclick = refreshPreview;
+document.getElementById("btn-newfile").onclick = function(){
+  var p = prompt("New file name (e.g. index.html, css/style.css, js/app.js):");
+  if (!p) return;
+  api("/create", {method:"POST", body: new URLSearchParams({path:p, kind:"file"})})
+    .then(function(){ msg("Created " + p, true); loadTree(); openFile(p); })
+    .catch(function(e){ msg(e.message, false); });
+};
+document.getElementById("btn-newfolder").onclick = function(){
+  var p = prompt("New folder name (e.g. images):");
+  if (!p) return;
+  api("/create", {method:"POST", body: new URLSearchParams({path:p, kind:"folder"})})
+    .then(function(){ msg("Folder created: " + p, true); loadTree(); })
+    .catch(function(e){ msg(e.message, false); });
+};
+document.getElementById("btn-rename").onclick = function(){
+  if (!currentPath){ msg("Open a file first.", false); return; }
+  var p = prompt("Rename " + currentPath + " to:", currentPath);
+  if (!p || p === currentPath) return;
+  api("/rename", {method:"POST", body: new URLSearchParams({path:currentPath, newpath:p})})
+    .then(function(){ currentPath = p; document.getElementById("curfile").textContent = p;
+      msg("Renamed to " + p, true); loadTree(); })
+    .catch(function(e){ msg(e.message, false); });
+};
+document.getElementById("btn-delete").onclick = function(){
+  if (!currentPath){ msg("Open a file first.", false); return; }
+  if (!confirm("Delete " + currentPath + "?")) return;
+  api("/delete", {method:"POST", body: new URLSearchParams({path:currentPath})})
+    .then(function(){ msg("Deleted " + currentPath, true); currentPath = null;
+      document.getElementById("curfile").textContent = "No file open"; loadTree(); })
+    .catch(function(e){ msg(e.message, false); });
+};
+</script>
+</body></html>"""
+
+
+@app.route("/websites/<sitename>/editor")
+@user_required
+@premium_required
+def site_editor(sitename):
+    _site_owned_or_404(sitename)
+    return render_template_string(SITE_EDITOR_HTML, sitename=sitename,
+                                  user=current_user())
+
+
+@app.route("/websites/<sitename>/api/files")
+@user_required
+@premium_required
+def site_api_files(sitename):
+    user, rec = _site_owned_or_404(sitename)
+    return jsonify({"files": _list_site_files(user["username"], sitename)})
+
+
+@app.route("/websites/<sitename>/api/read")
+@user_required
+@premium_required
+def site_api_read(sitename):
+    user, rec = _site_owned_or_404(sitename)
+    target = _safe_site_path(user["username"], sitename,
+                             request.args.get("path") or "")
+    if target is None or not os.path.isfile(target):
+        return jsonify({"error": "File not found."}), 404
+    if os.path.getsize(target) > 1024 * 1024:
+        return jsonify({"error": "File is too big to edit (max 1 MB)."}), 413
+    with open(target, errors="replace") as f:
+        return jsonify({"content": f.read()})
+
+
+@app.route("/websites/<sitename>/api/save", methods=["POST"])
+@user_required
+@premium_required
+def site_api_save(sitename):
+    user, rec = _site_owned_or_404(sitename)
+    rel = request.form.get("path") or ""
+    target = _safe_site_path(user["username"], sitename, rel)
+    if target is None:
+        return jsonify({"error": "Bad file path."}), 400
+    content = request.form.get("content") or ""
+    if len(content.encode("utf-8", "ignore")) > 1024 * 1024:
+        return jsonify({"error": "File is too big (max 1 MB)."}), 413
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    with open(target, "w") as f:
+        f.write(content)
+    _refresh_site_stats(sitename)
+    log_activity(user["id"], "📝 Edited file %s on site %s" % (rel, sitename))
+    return jsonify({"ok": True})
+
+
+@app.route("/websites/<sitename>/api/create", methods=["POST"])
+@user_required
+@premium_required
+def site_api_create(sitename):
+    user, rec = _site_owned_or_404(sitename)
+    rel = request.form.get("path") or ""
+    kind = request.form.get("kind") or "file"
+    target = _safe_site_path(user["username"], sitename, rel)
+    if target is None:
+        return jsonify({"error": "Bad path."}), 400
+    if os.path.exists(target):
+        return jsonify({"error": "That already exists."}), 409
+    if kind == "folder":
+        os.makedirs(target, exist_ok=True)
+    else:
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        with open(target, "w") as f:
+            f.write("")
+    _refresh_site_stats(sitename)
+    return jsonify({"ok": True})
+
+
+@app.route("/websites/<sitename>/api/rename", methods=["POST"])
+@user_required
+@premium_required
+def site_api_rename(sitename):
+    user, rec = _site_owned_or_404(sitename)
+    old = _safe_site_path(user["username"], sitename,
+                          request.form.get("path") or "")
+    new = _safe_site_path(user["username"], sitename,
+                          request.form.get("newpath") or "")
+    if old is None or new is None or not os.path.exists(old):
+        return jsonify({"error": "Bad path."}), 400
+    if os.path.exists(new):
+        return jsonify({"error": "Target already exists."}), 409
+    os.makedirs(os.path.dirname(new), exist_ok=True)
+    os.rename(old, new)
+    _refresh_site_stats(sitename)
+    return jsonify({"ok": True})
+
+
+@app.route("/websites/<sitename>/api/delete", methods=["POST"])
+@user_required
+@premium_required
+def site_api_delete(sitename):
+    user, rec = _site_owned_or_404(sitename)
+    target = _safe_site_path(user["username"], sitename,
+                             request.form.get("path") or "")
+    if target is None or not os.path.exists(target):
+        return jsonify({"error": "Not found."}), 404
+    if os.path.isdir(target):
+        shutil.rmtree(target, ignore_errors=True)
+    else:
+        os.remove(target)
+    _refresh_site_stats(sitename)
+    return jsonify({"ok": True})
+
+
+@app.route("/websites/<sitename>/api/deploy", methods=["POST"])
+@user_required
+@premium_required
+def site_api_deploy(sitename):
+    user, rec = _site_owned_or_404(sitename)
+    _refresh_site_stats(sitename)
+    log_activity(user["id"], "🚀 Deployed website %s" % sitename)
+    return jsonify({"ok": True, "url": "/s/%s/" % sitename})
+
+
+@app.route("/websites/<sitename>/preview/", defaults={"rest": ""})
+@app.route("/websites/<sitename>/preview/<path:rest>")
+@user_required
+@premium_required
+def site_preview(sitename, rest=""):
+    user, rec = _site_owned_or_404(sitename)
+    root = site_dir(user["username"], sitename)
+    rel = rest or ""
+    if rel == "" or rel.endswith("/"):
+        rel += "index.html"
+    try:
+        return send_from_directory(root, rel)
+    except NotFound:
+        return ("<p style='font-family:sans-serif;padding:20px'>No index.html "
+                "yet — create one in the editor.</p>"), 404
+
+
+@app.route("/websites/<sitename>/download")
+@user_required
+@premium_required
+def site_download(sitename):
+    user, rec = _site_owned_or_404(sitename)
+    root = site_dir(user["username"], sitename)
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for dirpath, _dirs, files in os.walk(root):
+            for fn in files:
+                full = os.path.join(dirpath, fn)
+                z.write(full, os.path.relpath(full, root))
+    buf.seek(0)
+    log_activity(user["id"], "⬇ Downloaded backup of site %s" % sitename)
+    return send_file(buf, mimetype="application/zip", as_attachment=True,
+                     download_name="%s-backup.zip" % sitename)
+
+
+@app.route("/websites/<sitename>/clone", methods=["POST"])
+@user_required
+@premium_required
+def site_clone(sitename):
+    user, rec = _site_owned_or_404(sitename)
+    newname = (request.form.get("newname") or "").strip().lower()
+    if not valid_site_name(newname):
+        flash("Pick a valid new site name (3–30 chars, letters/numbers/"
+              "hyphens).", "err")
+        return redirect(url_for("websites"))
+    with _store_lock:
+        data = load_sites()
+        if newname in data["sites"]:
+            flash("That site name is already taken.", "err")
+            return redirect(url_for("websites"))
+        src = site_dir(user["username"], sitename)
+        dst = site_dir(user["username"], newname)
+        if os.path.isdir(src):
+            shutil.copytree(src, dst)
+        else:
+            os.makedirs(dst, exist_ok=True)
+        data["sites"][newname] = {"owner": user["id"],
+                                  "username": user["username"],
+                                  "created": int(time.time()),
+                                  "size": 0, "files": 0}
+        save_sites(data)
+    _refresh_site_stats(newname)
+    log_activity(user["id"], "⧉ Cloned site %s → %s" % (sitename, newname))
+    flash("Website cloned as '%s'." % newname)
+    return redirect(url_for("websites"))
+
+
+# ---------------- website starter templates ----------------
+def _tpl_page(title, accent, body):
+    return ("<!doctype html><html><head><meta charset='utf-8'>"
+            "<meta name='viewport' content='width=device-width, initial-scale=1'>"
+            "<title>" + title + "</title><style>"
+            "body{margin:0;font-family:'Segoe UI',Arial,sans-serif;background:#0f1420;color:#e8edf7}"
+            "header{padding:22px 6vw;display:flex;justify-content:space-between;align-items:center}"
+            "header b{font-size:21px;letter-spacing:1px}nav a{color:#aab6cc;text-decoration:none;margin-left:20px}"
+            ".hero{padding:80px 6vw;text-align:center}"
+            ".hero h1{font-size:44px;margin:0 0 14px}.hero p{color:#aab6cc;font-size:18px;max-width:560px;margin:0 auto 26px}"
+            ".btn{background:" + accent + ";color:#fff;padding:13px 30px;border-radius:10px;text-decoration:none;font-weight:700}"
+            ".grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:18px;padding:10px 6vw 70px}"
+            ".card{background:#161d2e;border:1px solid #26314d;border-radius:14px;padding:24px}"
+            ".card h3{margin-top:0}.price{font-size:26px;font-weight:800;color:" + accent + "}"
+            "footer{text-align:center;color:#7d8aa5;padding:26px;border-top:1px solid #26314d}"
+            "</style></head><body>" + body + "</body></html>")
+
+
+SITE_TEMPLATES = {
+    "portfolio": {
+        "name": "Portfolio", "icon": "🎨",
+        "desc": "A clean one-page portfolio for a person or freelancer.",
+        "html": _tpl_page("My Portfolio", "#7c5cff",
+            "<header><b>YOUR NAME</b><nav><a href='#'>Work</a><a href='#'>About</a>"
+            "<a href='#'>Contact</a></nav></header>"
+            "<section class='hero'><h1>Hi, I'm Your Name 👋</h1>"
+            "<p>I build things for the web. This is my portfolio — edit this text in the panel editor and make it yours.</p>"
+            "<a class='btn' href='#'>See My Work</a></section>"
+            "<div class='grid'><div class='card'><h3>Project One</h3><p>Describe your best project here.</p></div>"
+            "<div class='card'><h3>Project Two</h3><p>Describe another project here.</p></div>"
+            "<div class='card'><h3>Project Three</h3><p>And one more.</p></div></div>"
+            "<footer>Made with MR X Hosting</footer>"),
+    },
+    "shop": {
+        "name": "Small Shop", "icon": "🛍️",
+        "desc": "A simple shop page with product cards and prices.",
+        "html": _tpl_page("My Shop", "#16a34a",
+            "<header><b>MY SHOP</b><nav><a href='#'>Products</a><a href='#'>About</a>"
+            "<a href='#'>Contact</a></nav></header>"
+            "<section class='hero'><h1>Welcome to My Shop 🛍️</h1>"
+            "<p>Quality products at honest prices. Order on WhatsApp — edit this text in the editor.</p>"
+            "<a class='btn' href='#'>Shop Now</a></section>"
+            "<div class='grid'><div class='card'><h3>Product One</h3><p>Short description.</p><p class='price'>Rs. 999</p></div>"
+            "<div class='card'><h3>Product Two</h3><p>Short description.</p><p class='price'>Rs. 1,499</p></div>"
+            "<div class='card'><h3>Product Three</h3><p>Short description.</p><p class='price'>Rs. 2,499</p></div></div>"
+            "<footer>Made with MR X Hosting</footer>"),
+    },
+    "landing": {
+        "name": "Landing Page", "icon": "🚀",
+        "desc": "A bold landing page for a product, app or service.",
+        "html": _tpl_page("Launch", "#db2777",
+            "<header><b>YOUR PRODUCT</b><nav><a href='#'>Features</a><a href='#'>Pricing</a></nav></header>"
+            "<section class='hero'><h1>Something Big Is Coming 🚀</h1>"
+            "<p>One line that explains why everyone needs this. Edit it in the panel editor.</p>"
+            "<a class='btn' href='#'>Get Started</a></section>"
+            "<div class='grid'><div class='card'><h3>⚡ Fast</h3><p>Why it is fast.</p></div>"
+            "<div class='card'><h3>🔒 Safe</h3><p>Why it is safe.</p></div>"
+            "<div class='card'><h3>💰 Fair Price</h3><p>Why it is worth it.</p></div></div>"
+            "<footer>Made with MR X Hosting</footer>"),
+    },
+    "blog": {
+        "name": "Blog", "icon": "📝",
+        "desc": "A simple blog homepage with post cards.",
+        "html": _tpl_page("My Blog", "#d97706",
+            "<header><b>MY BLOG</b><nav><a href='#'>Posts</a><a href='#'>About</a></nav></header>"
+            "<section class='hero'><h1>Stories & Ideas 📝</h1>"
+            "<p>Welcome to my blog. Replace these sample posts with your own writing.</p></section>"
+            "<div class='grid'><div class='card'><h3>My First Post</h3><p>A short intro to the post…</p></div>"
+            "<div class='card'><h3>Second Post</h3><p>A short intro to the post…</p></div>"
+            "<div class='card'><h3>Third Post</h3><p>A short intro to the post…</p></div></div>"
+            "<footer>Made with MR X Hosting</footer>"),
+    },
+    "restaurant": {
+        "name": "Restaurant", "icon": "🍔",
+        "desc": "A tasty restaurant page with a menu section.",
+        "html": _tpl_page("Restaurant", "#dc2626",
+            "<header><b>FOOD HOUSE</b><nav><a href='#'>Menu</a><a href='#'>Timing</a>"
+            "<a href='#'>Location</a></nav></header>"
+            "<section class='hero'><h1>Fresh, Hot & Tasty 🍔</h1>"
+            "<p>Open daily 11 AM – 11 PM. Home delivery available — call us to order.</p>"
+            "<a class='btn' href='#'>See Menu</a></section>"
+            "<div class='grid'><div class='card'><h3>Zinger Burger</h3><p>With fries and drink.</p><p class='price'>Rs. 550</p></div>"
+            "<div class='card'><h3>Chicken Karahi</h3><p>Half, serves 2–3.</p><p class='price'>Rs. 1,450</p></div>"
+            "<div class='card'><h3>Biryani</h3><p>With raita and salad.</p><p class='price'>Rs. 300</p></div></div>"
+            "<footer>Made with MR X Hosting</footer>"),
+    },
+}
+
+SITE_TEMPLATES_HTML = """<!doctype html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Website Templates — MR X Bot Hosting</title>""" + CSS + """</head><body>
+""" + USER_HEADER + """
+<main><div class="wrap">
+<h2 style="font-size:26px">🎨 Website Templates <span class="prem-badge">PREMIUM</span></h2>
+<p class="muted" style="font-size:15.5px">One click creates a complete website from a
+template. Then open it in the <b style="color:#eee">Code Editor</b> and make it yours.</p>
+{% if flash %}<div class="{{ 'okmsg' if flash.kind == 'ok' else 'err' }}">{{ flash.msg }}</div>{% endif %}
+<div class="tpl-grid">
+{% for key, t in templates.items() %}
+<div class="tpl-card">
+  <div class="tpl-head">{{ t.icon }}</div>
+  <div class="tpl-body">
+    <h3>{{ t.name }}</h3>
+    <p class="muted">{{ t.desc }}</p>
+    <form method="post" action="{{ url_for('site_template_create', key=key) }}">
+      <label>New site name</label>
+      <input type="text" name="sitename" placeholder="e.g. my-shop" maxlength="30" required>
+      <button type="submit" style="width:100%">Create from Template</button>
+    </form>
+  </div>
+</div>
+{% endfor %}
+</div>
+</div></main>
+""" + FOOTER + """</body></html>"""
+
+
+@app.route("/websites/templates")
+@user_required
+@premium_required
+def site_templates_page():
+    return render_template_string(SITE_TEMPLATES_HTML,
+                                  templates=SITE_TEMPLATES,
+                                  user=current_user(), flash=pop_flash())
+
+
+@app.route("/websites/templates/<key>/create", methods=["POST"])
+@user_required
+@premium_required
+def site_template_create(key):
+    tpl = SITE_TEMPLATES.get(key)
+    if tpl is None:
+        abort(404)
+    user = current_user()
+    name = (request.form.get("sitename") or "").strip().lower()
+    if not valid_site_name(name):
+        flash("Site name must be 3–30 characters: lowercase letters, numbers "
+              "and hyphens only.", "err")
+        return redirect(url_for("site_templates_page"))
+    with _store_lock:
+        data = load_sites()
+        if name in data["sites"]:
+            flash("That site name is already taken. Pick another one.", "err")
+            return redirect(url_for("site_templates_page"))
+        root = site_dir(user["username"], name)
+        os.makedirs(root, exist_ok=True)
+        with open(os.path.join(root, "index.html"), "w") as f:
+            f.write(tpl["html"])
+        data["sites"][name] = {"owner": user["id"],
+                               "username": user["username"],
+                               "created": int(time.time()),
+                               "size": 0, "files": 0}
+        save_sites(data)
+    _refresh_site_stats(name)
+    log_activity(user["id"], "🎨 Created site %s from the %s template"
+                 % (name, tpl["name"]))
+    flash("Website '%s' created from the %s template — it is already live! "
+          "Open the Code Editor to change it." % (name, tpl["name"]))
+    return redirect(url_for("websites"))
+
+
+# ---------------- help / FAQ ----------------
+HELP_HTML = """<!doctype html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Help & FAQ — MR X Bot Hosting</title>""" + CSS + """</head><body>
+""" + USER_HEADER + """
+<main><div class="wrap" style="max-width:860px">
+<h2 style="font-size:26px">❓ Help & FAQ</h2>
+<div class="card faq" style="padding:10px 26px">
+<details open><summary>How does bot hosting work?</summary>
+<p>Upload your bot's .py file (or a .zip project) on the Dashboard, paste the
+token from @BotFather, and press Start. Your bot runs on our server 24/7 —
+you can close the panel and it keeps running.</p></details>
+<details><summary>What do Free accounts get?</summary>
+<p>Free accounts get <b>1 bot that runs for 24 hours</b>. When the 24 hours
+end, the bot stops automatically and the slot shows "Expired". Everything
+else — unlimited bots, websites, the code editor and all pro features — is
+Premium.</p></details>
+<details><summary>What does Premium include?</summary>
+<p>Unlimited bots, unlimited websites, the VS Code-style code editor with
+live preview and one-click deploy, website templates, bot code editing, live
+console, backups, cloning and every other pro feature in the panel.</p></details>
+<details><summary>How do I get a Premium key?</summary>
+<p>On the Dashboard, pick a plan (2 days Rs. {{ settings.price_2 }} · 7 days
+Rs. {{ settings.price_7 }} · 30 days Rs. {{ settings.price_30 }}) and tap
+<b>Get a Key</b> — you will be taken to our WhatsApp. After payment you get a
+key; open <b>Redeem Key</b> and enter it. Premium activates instantly.</p></details>
+<details><summary>How does website hosting work?</summary>
+<p>Premium users create a website under My Websites. It goes live at
+<b>/s/your-name/</b>. Upload a .zip or .html file, start from a template, or
+write the whole site in the built-in Code Editor and press Deploy.</p></details>
+<details><summary>Which website languages are supported?</summary>
+<p>The editor highlights HTML, CSS, JavaScript, PHP, Python, JSON, XML,
+Markdown and more. Hosting is static: HTML/CSS/JS sites run live; other
+files (like .php or .py) can be stored and shared but are served as plain
+files.</p></details>
+<details><summary>Is my bot token safe?</summary>
+<p>Yes. The token is stored only on the server, passed to your bot as an
+environment variable, and never shown again — only its last 4 characters.</p></details>
+<details><summary>Still stuck?</summary>
+<p>Tap the green WhatsApp button on any page, or open a Support Ticket from
+the menu — we reply there.</p></details>
+</div>
+</div></main>
+""" + FOOTER + """</body></html>"""
+
+
+@app.route("/help")
+@user_required
+def help_page():
+    return render_template_string(HELP_HTML, user=current_user())
+
+
+
 # --------------------------------------------------------------------------
 # Main
 # --------------------------------------------------------------------------
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", "5000"))
     print("=" * 56, flush=True)
-    print("  MR X BOT HOSTING PANEL v4", flush=True)
+    print("  MR X BOT HOSTING PANEL v6", flush=True)
     print("  Listening on port %d" % port, flush=True)
     print("  Admin login: username 'admin' + PANEL_PASSWORD", flush=True)
     if PASSWORD_GENERATED:
