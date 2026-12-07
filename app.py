@@ -7291,11 +7291,22 @@ def save_community(data):
     _save_json(COMMUNITY_FILE, data)
 
 
+def _chat_msg_tier(m):
+    """A chat message's badge tier: the poster's CURRENT tier, resolved from
+    their live user record at serve time (badges must follow plan changes —
+    a message posted as PRO must show VIP 3 after the user upgrades). The
+    tier stored on the message is only a fallback for deleted users."""
+    owner = get_user(m.get("user_id")) if m.get("user_id") else None
+    if owner is None:
+        return m.get("tier") or "free"
+    return user_tier(owner)
+
+
 def _chat_public_msg(m, me_id):
     return {
         "id": m.get("id"),
         "username": m.get("username"),
-        "tier": m.get("tier") or "free",
+        "tier": _chat_msg_tier(m),
         "text": m.get("text") or "",
         "when": datetime.fromtimestamp(int(m.get("ts") or 0)).strftime("%H:%M"),
         "mine": bool(me_id) and m.get("user_id") == me_id,
@@ -7401,7 +7412,7 @@ def admin_community():
     for m in reversed(data["messages"][-200:]):
         r = dict(m)
         r["when"] = fmt_datetime(m.get("ts"))
-        r["badge"] = tier_badge_html(m.get("tier") or "free")
+        r["badge"] = tier_badge_html(_chat_msg_tier(m))
         rows.append(r)
     return render_template_string(
         ADMIN_CHAT_HTML, messages=rows, pinned=data.get("pinned"),
